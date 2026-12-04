@@ -1,0 +1,16 @@
+find_package(Qt5 5.12 REQUIRED COMPONENTS Test)
+add_executable(vizkit_orbittrace_tests OrbitTraceTests.cpp)
+set_target_properties(vizkit_orbittrace_tests PROPERTIES AUTOMOC ON)
+target_include_directories(vizkit_orbittrace_tests PRIVATE "${PROJECT_SOURCE_DIR}/examples/orbittrace")
+target_link_libraries(vizkit_orbittrace_tests PRIVATE vizkit::orbittrace Qt5::Test)
+if(WIN32)
+    target_link_libraries(vizkit_orbittrace_tests PRIVATE psapi)
+endif()
+add_test(NAME orbittrace_widget COMMAND vizkit_orbittrace_tests)
+set_tests_properties(orbittrace_widget PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 90)
+
+if(TARGET VizKitOrbitTraceDemo)
+    add_test(NAME orbittrace_ui_smoke COMMAND VizKitOrbitTraceDemo --smoke
+        "${CMAKE_CURRENT_BINARY_DIR}/previews")
+    set_tests_properties(orbittrace_ui_smoke PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
+endif()
