@@ -1,0 +1,43 @@
+# Each component owns its public headers, implementation and optional tools.
+function(vizkit_add_widget name)
+    set(target vizkit_${name})
+    add_library(${target} STATIC ${ARGN})
+    add_library(vizkit::${name} ALIAS ${target})
+    target_include_directories(${target} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_compile_features(${target} PUBLIC cxx_std_14)
+    target_link_libraries(${target} PUBLIC Qt5::Widgets)
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /utf-8)
+    endif()
+endfunction()
+
+function(vizkit_add_demo_smoke component demo expected_result)
+    if(TARGET ${demo})
+        add_test(NAME ${component}_ui_smoke COMMAND "${CMAKE_COMMAND}"
+            "-DDEMO=$<TARGET_FILE:${demo}>"
+            "-DOUTPUT_DIR=${VizKit_BINARY_DIR}/smoke-${component}"
+            "-DEXPECTED=${expected_result}"
+            -P "${VizKit_SOURCE_DIR}/tests/RunDemoSmoke.cmake")
+        set_tests_properties(${component}_ui_smoke PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
+    endif()
+endfunction()
+
+set(components topology orbittrace)
+foreach(component IN LISTS components)
+    string(TOUPPER "${component}" option_suffix)
+    option(VIZKIT_COMPONENT_${option_suffix} "Build the ${component} widget" ON)
+    if(NOT VIZKIT_COMPONENT_${option_suffix})
+        continue()
+    endif()
+    add_subdirectory(${component})
+    if(VIZKIT_BUILD_EXAMPLES AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${component}/examples/CMakeLists.txt")
+        add_subdirectory(${component}/examples)
+    endif()
+    if(VIZKIT_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${component}/tests/CMakeLists.txt")
+        add_subdirectory(${component}/tests)
+    endif()
+    if(VIZKIT_BUILD_BENCHMARK AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${component}/benchmarks/CMakeLists.txt")
+        add_subdirectory(${component}/benchmarks)
+    endif()
+endforeach()

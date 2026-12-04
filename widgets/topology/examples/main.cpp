@@ -1,6 +1,6 @@
 #include <vizkit/topology/TopologyWidget.h>
 #include "DemoAccess.h"
-#include "../OffscreenPlatform.h"
+#include "OffscreenPlatform.h"
 
 #include <QApplication>
 

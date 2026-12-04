@@ -102,7 +102,7 @@ private:
         const MotionSample& back() const { return (*this)[count - 1]; }
         double speedAt(size_t i) const;
         void append(const MotionSample& sample, const Bounds& bounds, double speed);
-        void popFront();
+        size_t discardBefore(double cutoff);
     };
     enum class TrackState { Live, Idle, Finished };
     struct Track {

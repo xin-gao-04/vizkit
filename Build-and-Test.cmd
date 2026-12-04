@@ -25,23 +25,10 @@ if /i "%~1"=="--bench" set "BENCH=ON"
 
 cmake -S . -B build -G "NMake Makefiles" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=%QT_ROOT%" -DVIZKIT_BUILD_EXAMPLES=ON -DVIZKIT_BUILD_TESTS=ON -DVIZKIT_BUILD_BENCHMARK=%BENCH% || exit /b 1
 cmake --build build || exit /b 1
-ctest --test-dir build --output-on-failure || exit /b 1
-
-start "" /b /wait "%CD%\build\bin\VizKitTopologyDemo.exe" --smoke "%CD%\build\smoke-topology"
-if errorlevel 1 (
-    if exist "build\smoke-topology\motion-check.txt" type "build\smoke-topology\motion-check.txt"
-    exit /b 1
-)
-findstr /x /c:"UI smoke passed (7 network views and 3 stress layouts)." "build\smoke-topology\motion-check.txt" >nul || exit /b 1
-type "build\smoke-topology\motion-check.txt"
-
-start "" /b /wait "%CD%\build\bin\VizKitOrbitTraceDemo.exe" --smoke "%CD%\build\smoke-orbittrace"
-if errorlevel 1 exit /b 1
-findstr /x /c:"OrbitTrace UI smoke passed (3 tracks, 8 frames)." "build\smoke-orbittrace\motion-check.txt" >nul || exit /b 1
-type "build\smoke-orbittrace\motion-check.txt"
+cmake -E chdir build ctest --output-on-failure -LE benchmark || exit /b 1
 
 if "%BENCH%"=="ON" (
-    "build\bin\vizkit_topology_bench.exe" || exit /b 1
+    cmake -E chdir build ctest -V -L benchmark || exit /b 1
 )
 echo Build and tests passed.
 exit /b 0

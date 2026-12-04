@@ -190,50 +190,6 @@ bool TrajectoryCanvas::appendLabSample(const MotionSample& sample)
     return appendTrackSample(0, sample);
 }
 
-void TrajectoryCanvas::Bounds::include(const Bounds& other)
-{
-    minimum = {std::min(minimum.x, other.minimum.x), std::min(minimum.y, other.minimum.y),
-               std::min(minimum.z, other.minimum.z)};
-    maximum = {std::max(maximum.x, other.maximum.x), std::max(maximum.y, other.maximum.y),
-               std::max(maximum.z, other.maximum.z)};
-}
-
-const MotionSample& TrajectoryCanvas::SampleHistory::operator[](size_t i) const
-{
-    const size_t offset = firstOffset + i;
-    return blocks[offset / sampleBlockSize].data[offset % sampleBlockSize];
-}
-
-double TrajectoryCanvas::SampleHistory::speedAt(size_t i) const
-{
-    const size_t offset = firstOffset + i;
-    return blocks[offset / sampleBlockSize].speeds[offset % sampleBlockSize];
-}
-
-void TrajectoryCanvas::SampleHistory::append(const MotionSample& sample, const Bounds& bounds, double speed)
-{
-    const size_t slot = (firstOffset + count) % sampleBlockSize;
-    if (slot == 0) {
-        blocks.emplace_back();
-        blocks.back().bounds = bounds;
-    } else {
-        blocks.back().bounds.include(bounds);
-    }
-    blocks.back().data[slot] = sample;
-    blocks.back().speeds[slot] = speed;
-    blocks.back().maxSpeed = std::max(blocks.back().maxSpeed, speed);
-    ++count;
-}
-
-void TrajectoryCanvas::SampleHistory::popFront()
-{
-    --count;
-    if (++firstOffset == sampleBlockSize) {
-        blocks.pop_front();
-        firstOffset = 0;
-    }
-}
-
 bool TrajectoryCanvas::appendTrackSample(int trackIndex, const MotionSample& sample)
 {
     if (QThread::currentThread() != thread() || trackIndex < 0 || !std::isfinite(sample.time)
@@ -383,19 +339,16 @@ void TrajectoryCanvas::trimHistory(int trackIndex, Track& track)
     if (m_historySeconds == 0.0 || track.samples.empty())
         return;
     const double cutoff = track.samples.back().time - m_historySeconds;
-    int removed = 0;
-    while (track.samples.front().time < cutoff) {
-        track.samples.popFront();
-        ++removed;
-    }
+    const size_t removed = track.samples.discardBefore(cutoff);
     if (removed > 0) {
         track.projection = 0;
         if (track.visible)
             m_boundsDirty = true;
         if (m_selectedTrack == trackIndex) {
-            m_selectedSample -= removed;
-            if (m_selectedSample < 0)
+            if (size_t(m_selectedSample) < removed)
                 m_selectedSample = m_selectedTrack = -1;
+            else
+                m_selectedSample -= int(removed);
         }
     }
 }

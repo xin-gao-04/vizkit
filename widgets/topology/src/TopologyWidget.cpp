@@ -925,18 +925,22 @@ bool TopologyWidget::View::captureFrames(const QString& path,int count,int fps,d
     showGlow->setChecked(true);
     networkPicker->setCurrentIndex(0);
 
+    unsigned lastPublishedStep=0;
     for(int i=0;i<count;++i) {
         playheadMs=qint64(i)*1000/fps;
         const unsigned step=unsigned(playheadMs/simulationStepMs)+1;
-        simulatedTime=step;
-        SimulatedNetworkSource::publishFrame(receiver,step,42);
-        auto snapshot=receiver.buffer().acquire();
-        if(!snapshot||snapshot->networks.size()!=7) return false;
+        if(step!=lastPublishedStep) {
+            simulatedTime=step;
+            SimulatedNetworkSource::publishFrame(receiver,step,42);
+            auto snapshot=receiver.buffer().acquire();
+            if(!snapshot||snapshot->networks.size()!=7) return false;
+            applySnapshot(std::move(snapshot));
+            lastPublishedStep=step;
+        }
         readout->setText(QString("Snapshot v%1     Sim time %2     Capture %3 ms")
-            .arg(snapshot->version).arg(step).arg(playheadMs));
+            .arg(shown->version).arg(step).arg(playheadMs));
         layout()->invalidate();
         layout()->activate();
-        applySnapshot(std::move(snapshot));
         const auto filename=QString("frame_%1.png").arg(qint64(i)+1,4,10,QChar('0'));
         if(!grab().save(dir.filePath(filename),"PNG")) return false;
     }

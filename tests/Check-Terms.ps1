@@ -1,6 +1,6 @@
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-$folders = 'widgets', 'examples', 'tests'
+$root = Split-Path -Parent $PSScriptRoot
+$folders = 'widgets', 'tools', 'tests'
 $deny = @"
 d10149eecff30f56d9478bcd96178e53280121c06ebab70feed4d375be4bd72a
 bc072e747b1a7e27f9dc279cc48b725acbf9e2cdd47140d24a98391b2ae1a06b

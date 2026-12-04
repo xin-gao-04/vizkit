@@ -1,5 +1,5 @@
 #include "ParabolaDemo.h"
-#include "../OffscreenPlatform.h"
+#include "OffscreenPlatform.h"
 
 #include <QApplication>
 #include <QCommandLineParser>

@@ -1,5 +1,6 @@
 add_executable(VizKitOrbitTraceDemo WIN32 main.cpp)
 target_link_libraries(VizKitOrbitTraceDemo PRIVATE vizkit::orbittrace)
+target_include_directories(VizKitOrbitTraceDemo PRIVATE "${VizKit_SOURCE_DIR}/tools")
 if(MSVC)
     target_compile_options(VizKitOrbitTraceDemo PRIVATE /utf-8 /W4)
 endif()

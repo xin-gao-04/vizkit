@@ -1,6 +1,5 @@
 #include <vizkit/topology/EffectLayer.h>
 #include <QPainter>
-#include <QImage>
 #include <QMap>
 #include <QPolygonF>
 #include <QStyleOptionGraphicsItem>
@@ -15,35 +14,13 @@ struct Glow {
     QBrush brush;
     QRectF bounds;
 };
-constexpr qreal nodeRadius = 54.;
-constexpr qreal linkRadius = 26.;
-
-struct HeatNode {
-    QPointF center;
-    qreal heat;
-};
-struct HeatLink {
-    QPainterPath path;
-    QList<QPolygonF> parts;
-    qreal heat;
-};
-
-QRgb heatColor(qreal value) {
-    const QColor green(48,186,112), yellow(254,210,55), red(237,70,38);
-    const bool warm=value>=.55;
-    const auto& a=warm?yellow:green;
-    const auto& b=warm?red:yellow;
-    const qreal t=warm?(value-.55)/.45:qMax(0.,(value-.20)/.35);
-    auto at=[t](int x,int y){return qRound(x+(y-x)*t);};
-    return qPremultiply(qRgba(at(a.red(),b.red()),at(a.green(),b.green()),
-                             at(a.blue(),b.blue()),qRound(192*value*value)));
-}
 struct Leg {
     QPointF start;
     QPointF delta;
     qreal end, invLength;
 };
 struct Track {
+    QPainterPath path;
     QVector<Leg> legs;
     QRectF bounds;
     qreal length = 0.;
@@ -59,108 +36,6 @@ struct Track {
 QColor fade(QColor c, int amount) {
     c.setAlpha(qRound(c.alpha()*amount/255.)); return c;
 }
-}
-
-struct HeatField::State {
-    QMap<quint64,HeatNode> nodes;
-    QMap<quint64,HeatLink> links;
-    QRectF bounds;
-    QImage image;
-    bool dirty = true;
-
-    void rebuild() {
-        dirty=false;
-        bounds={};
-        image={};
-        for(const auto& node:nodes)
-            bounds |= QRectF(node.center,node.center).adjusted(-nodeRadius,-nodeRadius,nodeRadius,nodeRadius);
-        for(const auto& link:links)
-            bounds |= link.path.controlPointRect().adjusted(-linkRadius,-linkRadius,linkRadius,linkRadius);
-        if(bounds.isEmpty()) return;
-
-        // One cell per two scene units, with a fixed upper bound on the raster size.
-        const qreal step=qMax(2.,qMax(bounds.width()/768.,bounds.height()/512.));
-        const int width=qCeil(bounds.width()/step), height=qCeil(bounds.height()/step);
-        bounds.setSize(QSizeF(width*step,height*step));
-        QVector<float> field(width*height,0.f);
-        const auto splat=[&](QPointF a,QPointF b,qreal radius,qreal heat) {
-            const QPointF start=(a-bounds.topLeft())/step, end=(b-bounds.topLeft())/step;
-            const QPointF delta=end-start;
-            const qreal lengthSquared=QPointF::dotProduct(delta,delta);
-            const qreal invLengthSquared=lengthSquared>0.?1./lengthSquared:0.;
-            const qreal reach=radius/step, invRadiusSquared=1./(reach*reach);
-            const int left=qMax(0,qFloor(qMin(start.x(),end.x())-reach));
-            const int right=qMin(width-1,qCeil(qMax(start.x(),end.x())+reach));
-            const int top=qMax(0,qFloor(qMin(start.y(),end.y())-reach));
-            const int bottom=qMin(height-1,qCeil(qMax(start.y(),end.y())+reach));
-            for(int y=top;y<=bottom;++y) for(int x=left;x<=right;++x) {
-                const QPointF offset(x+.5-start.x(),y+.5-start.y());
-                const qreal along=qBound(0.,QPointF::dotProduct(offset,delta)*invLengthSquared,1.);
-                const QPointF distance=offset-delta*along;
-                const qreal falloff=1.-QPointF::dotProduct(distance,distance)*invRadiusSquared;
-                if(falloff<=0.) continue;
-                const auto contribution=float(heat*falloff*falloff*(3.-2.*falloff));
-                // Max keeps a crossing of cool links as cool as its strongest link.
-                auto& cell=field[y*width+x];
-                cell=qMax(cell,contribution);
-            }
-        };
-        for(const auto& node:nodes) splat(node.center,node.center,nodeRadius,node.heat);
-        for(const auto& link:links) for(const auto& part:link.parts)
-            for(int i=1;i<part.size();++i) splat(part[i-1],part[i],linkRadius,link.heat);
-
-        image=QImage(width,height,QImage::Format_ARGB32_Premultiplied);
-        QRgb palette[256];
-        for(int i=0;i<256;++i) palette[i]=heatColor(i/255.);
-        for(int y=0;y<height;++y) {
-            auto* row=reinterpret_cast<QRgb*>(image.scanLine(y));
-            for(int x=0;x<width;++x) row[x]=palette[qRound(field[y*width+x]*255.)];
-        }
-    }
-};
-
-HeatField::HeatField() : data_(new State) {}
-HeatField::~HeatField() = default;
-
-void HeatField::setNode(quint64 id,const QPointF& center,qreal heat) {
-    if(!(heat>0.)||!std::isfinite(center.x())||!std::isfinite(center.y())) {removeNode(id); return;}
-    heat=qMin(heat,1.);
-    const auto existing=data_->nodes.constFind(id);
-    if(existing!=data_->nodes.cend()&&existing->center==center&&existing->heat==heat) return;
-    data_->nodes.insert(id,{center,heat});
-    data_->dirty=true;
-}
-
-void HeatField::setLink(quint64 id,const QPainterPath& path,qreal heat) {
-    if(!(heat>0.)||path.isEmpty()) {removeLink(id); return;}
-    heat=qMin(heat,1.);
-    auto existing=data_->links.find(id);
-    if(existing!=data_->links.end()&&existing->path==path) {
-        if(existing->heat==heat) return;
-        existing->heat=heat;
-    } else {
-        data_->links.insert(id,{path,path.toSubpathPolygons(),heat});
-    }
-    data_->dirty=true;
-}
-
-void HeatField::removeNode(quint64 id) {if(data_->nodes.remove(id)) data_->dirty=true;}
-void HeatField::removeLink(quint64 id) {if(data_->links.remove(id)) data_->dirty=true;}
-void HeatField::clear() {
-    data_->nodes.clear();
-    data_->links.clear();
-    data_->image={};
-    data_->bounds={};
-    data_->dirty=false;
-}
-
-void HeatField::paint(QPainter& p,const QRectF& visible) const {
-    if(data_->dirty) data_->rebuild();
-    if(data_->image.isNull()||!visible.intersects(data_->bounds)) return;
-    p.save();
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(data_->bounds,data_->image);
-    p.restore();
 }
 
 struct EffectLayer::State {
@@ -200,7 +75,14 @@ void EffectLayer::setHalo(quint64 id, const Halo& spec) {
 }
 
 void EffectLayer::setFlow(quint64 id, const Flow& spec) {
+    auto existing = data_->flows.find(id);
+    if (existing != data_->flows.end() && existing->path == spec.path) {
+        existing->phaseMs = spec.phaseMs % 2480;
+        existing->reverse = spec.reverse;
+        return;
+    }
     Track track;
+    track.path = spec.path;
     track.phaseMs=spec.phaseMs%2480;
     track.reverse=spec.reverse;
     track.bounds=spec.path.controlPointRect();

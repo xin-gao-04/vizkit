@@ -60,7 +60,7 @@ void benchHeat(const QVector<Entry>& entries,const QRectF& visible) {
             cached.append(cachedMs);
         }
     }
-    std::printf("%d heat nodes + %d heat links: cached %.3f ms, move + rebuild paint %.3f ms (median)\n",
+    std::printf("%d heat nodes + %d heat links: cached %.3f ms, move one node and link + paint %.3f ms (median)\n",
                 entries.size(),entries.size(),median(cached),median(rebuilt));
 }
 int main() {

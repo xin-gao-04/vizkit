@@ -86,7 +86,7 @@ is the highest-degree node, with stable ID order resolving ties.
 Add a new spelling to the applicable alias row. Use the Custom fallback
 for a source-specific name whose shape can be inferred. For a genuinely new
 layout, add a type, its label and aliases, placement rules in widgets/topology/src/Layout.cpp,
-and a classification and layout case in tests/topology/layout_tests.cpp.
+and a classification and layout case in widgets/topology/tests/layout_tests.cpp.
 
 ## Sources and validation
 

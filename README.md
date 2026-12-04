@@ -1,17 +1,19 @@
 # VizKit
 
-**VizKit** is a small, MIT-licensed collection of Qt Widgets components written in C++14 for Qt 5.12. It currently ships exactly two widgets, each with a runnable demo, tests and a CMake target:
+**VizKit** is an MIT-licensed collection of Qt Widgets components written in C++14 for Qt 5.12. Each component has a public CMake target and owns its implementation, examples and tests.
 
 | Widget | CMake target | Demo | What it does |
 | --- | --- | --- | --- |
 | Network topology | `vizkit::topology` | `VizKitTopologyDemo` | Renders several named networks (star, mesh, ring, bus, tree, point-to-point, custom) from a stream of packets, with directed links, a background heat map, node glow and flow animation. |
 | OrbitTrace | `vizkit::orbittrace` | `VizKitOrbitTraceDemo` | A 3D trajectory widget: several live tracks, speed coloring, dense-sample thinning, sample picking, light and dark themes. |
 
-All demo data is generated locally and fictional.
+All demo data is generated locally and fictional. New widgets follow the [component guide](docs/adding-a-component.md).
 
 ## Network topology
 
 ![Network topology demo](docs/assets/topology.gif)
+
+The 1080p preview holds one snapshot of seven networks steady while the flow markers travel along their links in a ten-second loop.
 
 - **Topology types** are recognised from a network type string (case-insensitive aliases in one central table) and inferred from the link structure when the string is empty or unknown. A declared/inferred mismatch is reported as a warning.
 - **Stable layouts** per type (hub-centred star, cyclic ring, path-ordered bus, layered tree, ...). Existing nodes keep their positions when other nodes join or leave.
@@ -60,7 +62,7 @@ set QT_ROOT=<path to your Qt 5.12 msvc x64 kit>
 Build-and-Test.cmd
 ```
 
-The script finds the MSVC environment (an x64 Native Tools prompt, `VCVARS64`, or `vswhere`), configures and builds into `build\`, runs CTest, and runs both demos in offscreen smoke mode. Add `--bench` for the optional topology effects benchmark. Demo executables are under `build\bin`.
+The script finds the MSVC environment, configures a Release build in `build\` and runs CTest. The tests include offscreen runs of the enabled demos. Add `--bench` to run the topology effects and OrbitTrace history benchmarks. Demo executables are under `build\bin`.
 
 Both demos can write animation frames without a visible window:
 
@@ -69,12 +71,14 @@ VizKitTopologyDemo.exe --capture-frames frames 96 12
 VizKitOrbitTraceDemo.exe --capture-frames frames 96 12
 ```
 
-The GIFs above were assembled from these frames with ffmpeg.
+The topology capture updates its simulated network state every half second and
+samples the moving flow markers at the requested frame rate. The resulting PNG
+sequences can be encoded with ffmpeg.
 
 ## Using VizKit in your project
 
 ```cmake
-add_subdirectory(vizkit)   # set VIZKIT_BUILD_EXAMPLES / VIZKIT_BUILD_TESTS to OFF if not needed
+add_subdirectory(vizkit)
 target_link_libraries(my_app PRIVATE vizkit::topology vizkit::orbittrace)
 ```
 
@@ -84,6 +88,12 @@ target_link_libraries(my_app PRIVATE vizkit::topology vizkit::orbittrace)
 auto* canvas = new vizkit::orbittrace::TrajectoryCanvas(parent);
 canvas->appendTrackSample(0, sample);   // GUI thread
 ```
+
+Both libraries are enabled by default. Set `VIZKIT_COMPONENT_TOPOLOGY` or
+`VIZKIT_COMPONENT_ORBITTRACE` to `OFF` before `add_subdirectory` to omit that component.
+Standalone builds enable demos and tests by default. Embedded builds opt in with
+`VIZKIT_BUILD_EXAMPLES` and `VIZKIT_BUILD_TESTS`.
+Hosts enabling tests should call `enable_testing()` in their top-level CMake file.
 
 ## Status
 

@@ -39,6 +39,8 @@ int main() {
     CHECK(frame(layer,950,Flows)!=forward);
     layer.setFlow(2,{p,0,true});
     CHECK(frame(layer,510,Flows)!=forward);
+    layer.setFlow(2,{p,440,false});
+    CHECK(frame(layer,70,Flows)==forward);
     layer.removeFlow(2);
     CHECK(frame(layer,0,All)==empty);
     QPainterPath split({10.,100.}); split.lineTo(30,100); split.moveTo(160,100); split.lineTo(180,100);
@@ -89,4 +91,34 @@ int main() {
     CHECK(qAlpha(before.pixel(68,97))>100 && qAlpha(after.pixel(68,97))==0);
     CHECK(qAlpha(before.pixel(130,97))==0 && qAlpha(after.pixel(130,97))>100);
     std::puts("PASS: moving a node and its link clears the old background heat");
+
+    // Anchors keep the grid fixed while overlapping sources move or lose intensity.
+    const auto background = [&](HeatField& field) {
+        field.setNode(1, QPointF(0, 0), .3);
+        field.setNode(2, QPointF(200, 170), .3);
+        field.setLink(1, horizontal, .5);
+    };
+    HeatField incremental, fresh;
+    background(incremental);
+    background(fresh);
+    incremental.setNode(3, QPointF(100, 80), 1.);
+    incremental.setLink(2, vertical, 1.);
+    const auto overlap = heatFrame(incremental);
+    incremental.setNode(3, QPointF(111.5, 87.5), .65);
+    incremental.setLink(2, vertical, .25);
+    fresh.setNode(3, QPointF(111.5, 87.5), .65);
+    fresh.setLink(2, vertical, .25);
+    const auto updated = heatFrame(incremental);
+    CHECK(updated != overlap && updated == heatFrame(fresh));
+    incremental.removeNode(3);
+    incremental.removeLink(2);
+    HeatField backgroundOnly;
+    background(backgroundOnly);
+    const auto clean = heatFrame(backgroundOnly);
+    CHECK(heatFrame(incremental) == clean);
+    incremental.setNode(4, QPointF(-2000, 0), .8);
+    CHECK(heatFrame(incremental) != clean);
+    incremental.removeNode(4);
+    CHECK(heatFrame(incremental) == clean);
+    std::puts("PASS: partial updates and grid changes match a fresh heat field");
 }

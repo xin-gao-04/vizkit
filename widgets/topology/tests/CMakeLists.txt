@@ -12,16 +12,8 @@ endfunction()
 add_topology_test(topology_model model_tests.cpp)
 add_topology_test(network_snapshot network_snapshot_tests.cpp)
 add_topology_test(layout layout_tests.cpp)
-target_include_directories(vizkit_test_layout PRIVATE "${PROJECT_SOURCE_DIR}/widgets/topology/src")
+target_include_directories(vizkit_test_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 add_topology_test(effects_pixels effects_tests.cpp)
 add_topology_test(effects_layer layer_tests.cpp)
 
-if(WIN32)
-    add_test(NAME term_guard COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass
-        -File "${CMAKE_CURRENT_SOURCE_DIR}/Check-Terms.ps1")
-endif()
-if(TARGET VizKitTopologyDemo)
-    add_test(NAME topology_ui_smoke COMMAND VizKitTopologyDemo --smoke
-        "${CMAKE_CURRENT_BINARY_DIR}/previews")
-    set_tests_properties(topology_ui_smoke PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
-endif()
+vizkit_add_demo_smoke(topology VizKitTopologyDemo "UI smoke passed (7 network views and 3 stress layouts).")

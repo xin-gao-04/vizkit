@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.16)
+file(MAKE_DIRECTORY "${OUTPUT_DIR}")
+set(report "${OUTPUT_DIR}/motion-check.txt")
+# Check the evidence produced by this run, even when reusing a build tree.
+file(WRITE "${report}" "")
+execute_process(COMMAND "${DEMO}" --smoke "${OUTPUT_DIR}" RESULT_VARIABLE result)
+file(STRINGS "${report}" lines)
+list(FIND lines "${EXPECTED}" match)
+if(NOT result STREQUAL "0" OR match EQUAL -1)
+    file(READ "${report}" details)
+    message(FATAL_ERROR "${DEMO} smoke check failed (${result})\n${details}")
+endif()

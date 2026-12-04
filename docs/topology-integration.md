@@ -45,6 +45,7 @@ Call their methods on the GUI thread with scene-space positions and paths.
 
 EffectLayer caches halo brushes and flattened flow paths. Painting skips
 out-of-view geometry, and markers move by arc length along the cache.
-Heat combines contributions using a maximum and colors the result in one
-pass. The optional benchmark compares cached rendering to the individual
-drawing APIs in software.
+Heat combines contributions using a maximum. A local change repaints the old
+and new footprints from all overlapping sources. A change to the raster size,
+origin or scale rebuilds the full field. The optional benchmark times a move
+and repaint separately from a paint of the cached image.

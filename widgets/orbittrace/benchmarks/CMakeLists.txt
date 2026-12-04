@@ -1,0 +1,7 @@
+add_executable(vizkit_orbittrace_bench history_bench.cpp)
+target_include_directories(vizkit_orbittrace_bench PRIVATE "${VizKit_SOURCE_DIR}/tools")
+target_link_libraries(vizkit_orbittrace_bench PRIVATE vizkit::orbittrace)
+if(VIZKIT_BUILD_TESTS)
+    add_test(NAME orbittrace_history_benchmark COMMAND vizkit_orbittrace_bench)
+    set_tests_properties(orbittrace_history_benchmark PROPERTIES LABELS benchmark ENVIRONMENT "${VIZKIT_TEST_ENV}")
+endif()

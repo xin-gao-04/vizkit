@@ -47,6 +47,7 @@ private slots:
     void rangeLockAndPan();
     void denseLiveFrames();
     void rollingHistory();
+    void trimAcrossHistoryBlocks();
 };
 
 void OrbitTraceTests::liveSamplesDriveTheView()
@@ -655,6 +656,26 @@ void OrbitTraceTests::rollingHistory()
             QVERIFY(reference.appendTrackSample(track, {t, QVector3D(float(t), float(track + std::sin(t)), float(std::cos(t)))}));
     }
     QCOMPARE(canvas.grab().toImage(), reference.grab().toImage());
+}
+
+void OrbitTraceTests::trimAcrossHistoryBlocks()
+{
+    TrajectoryCanvas canvas;
+    for (int i = 0; i < 512; ++i)
+        QVERIFY(canvas.appendLabSample({double(i), QVector3D(float(i), 0, 0)}));
+
+    QVERIFY(canvas.setHistoryDuration(500)); // partially consume the first block
+    QVERIFY(canvas.selectSample(0, 400 - 11));
+    const auto selected = canvas.selectedSampleText();
+    QVERIFY(selected.contains(QStringLiteral("400.000 s")));
+    QVERIFY(canvas.setHistoryDuration(128)); // keep timestamps [383, 511]
+    QCOMPARE(canvas.labSampleCount(), 129);
+    QCOMPARE(canvas.selectedSampleText(), selected);
+    QVERIFY(canvas.selectSample(0, 0));
+    QVERIFY(canvas.selectedSampleText().contains(QStringLiteral("383.000 s")));
+    QVERIFY(canvas.appendLabSample({512, QVector3D(512, 0, 0)}));
+    QVERIFY(canvas.selectedSampleText().isEmpty());
+    QCOMPARE(canvas.labSampleCount(), 129);
 }
 
 QTEST_MAIN(OrbitTraceTests)
