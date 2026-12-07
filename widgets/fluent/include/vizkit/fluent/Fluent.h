@@ -65,6 +65,7 @@
 #include <vizkit/fluent/FluentToolBar.h>
 #include <vizkit/fluent/FluentNavigationView.h>
 #include <vizkit/fluent/FluentTabView.h>
+#include <vizkit/fluent/FluentDockManager.h>
 #include <vizkit/fluent/FluentPivot.h>
 #include <vizkit/fluent/FluentBreadcrumb.h>
 #include <vizkit/fluent/FluentExpander.h>

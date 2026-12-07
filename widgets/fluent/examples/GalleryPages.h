@@ -32,6 +32,8 @@ QVector<GalleryPage> desktopPages();
 QVector<GalleryPage> chartPages();
 void propertyGrids(QVBoxLayout* page);
 
+void dockLayouts(QVBoxLayout* page);
+
 QVBoxLayout* samplePanel(QVBoxLayout* page, const QString& heading, const QString& caption = QString());
 void comboBoxes(QVBoxLayout* page);
 void autoCompletes(QVBoxLayout* page);

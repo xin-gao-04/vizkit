@@ -674,6 +674,7 @@ const QVector<GalleryPage>& pages()
         {"search-box", "Text", "SearchBox", "输入并提交搜索。", Id::Search, searchBoxes},
         {"text-area", "Text", "TextArea", "编辑多行文本。", Id::File, textAreas},
         {"label", "Text", "Label", "为文本应用不同的字体层级。", Id::Text, labels},
+        {"dock-layout", "Layout", "停靠布局", "拖动、分组或浮动工作面板，并保存布局以便稍后恢复。", Id::NavigationPane, dockLayouts, "FluentDockManager"},
         {"tree-view", "Collections", "TreeView", "浏览多级文件夹，按需加载分支。", Id::Folder, treeViews},
         {"data-grid", "Collections", "DataGrid", "在数据模型驱动的表格中排序、调整列宽和选择行。", Id::Grid, dataGrids, "DataTable"},
         {"property-grid", "Collections", "属性面板", "按类别浏览和编辑属性，也可以同时修改两个对象的共有属性。", Id::Settings, propertyGrids, "FluentPropertyGrid"},

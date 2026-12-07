@@ -17,6 +17,7 @@ set(fluent_headers
     FluentComboBox FluentAutoComplete FluentComboboxEdit
     FluentMenu FluentMenuBar FluentCommandBar FluentToolBar
     FluentNavigationView FluentTabView FluentPivot FluentBreadcrumb
+    FluentDockManager
     FluentExpander FluentAccordion FluentCard FluentSplitter FluentScrollBar FluentScrollArea
     FluentDialog FluentContentDialog FluentFlyout FluentTeachingTip FluentInfoBar FluentMessageBar FluentToast
     FluentCalendar FluentDatePicker FluentTimePicker
@@ -64,6 +65,7 @@ vizkit_add_widget(fluent
     src/commanding/CommandBar.cpp
     src/layout/NavigationView.cpp
     src/layout/TabsAndBreadcrumb.cpp
+    src/layout/FluentDockManager.cpp
     src/layout/CardsAndExpanders.cpp
     src/layout/ScrollAndSplit.cpp
     src/surfaces/DialogsAndFlyouts.cpp
