@@ -65,6 +65,7 @@ protected:
 
     virtual void paintChart(QPainter& painter) = 0;
     virtual void chartDataChanged() {}
+    virtual bool needsPointUpdate(int firstSeries, int lastSeries) const;
     virtual void updatePlotHover() { update(); }
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;

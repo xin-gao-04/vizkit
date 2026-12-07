@@ -175,10 +175,22 @@ void FluentChartBase::setModel(FluentChartModel* model)
     model_ = model;
     if (model_) {
         connect(model_, &FluentChartModel::seriesChanged, this, &FluentChartBase::syncLegend);
-        connect(model_, &FluentChartModel::dataChanged, this, &FluentChartBase::syncContent);
+        connect(model_, &FluentChartModel::pointsChanged, this, [this](int first, int last) {
+            if (first < 0 || needsPointUpdate(first, last))
+                syncContent();
+        });
         connect(model_, &QObject::destroyed, this, &FluentChartBase::syncLegend);
     }
     syncLegend();
+}
+
+bool FluentChartBase::needsPointUpdate(int firstSeries, int lastSeries) const
+{
+    for (int i = firstSeries; i <= lastSeries && i < series().size(); ++i) {
+        if (series().at(i).visible)
+            return true;
+    }
+    return false;
 }
 
 void FluentChartBase::setTitle(const QString& title)

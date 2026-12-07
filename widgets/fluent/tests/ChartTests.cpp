@@ -11,6 +11,7 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTest>
@@ -55,8 +56,15 @@ class TestLine final : public FluentLineChart
 public:
     int paints = 0;
     qint64 lastPaintNs = 0;
+    int dataUpdates = 0;
 
 protected:
+    void chartDataChanged() override
+    {
+        ++dataUpdates;
+        FluentLineChart::chartDataChanged();
+    }
+
     void paintEvent(QPaintEvent* event) override
     {
         QElapsedTimer timer;
@@ -221,6 +229,7 @@ private slots:
     void ringBuffer();
     void modelOrdering();
     void modelAdapter();
+    void modelAdapterCellRanges();
     void nearestAndDecimation();
     void hitTesting();
     void areaBands();
@@ -386,6 +395,58 @@ void ChartTests::modelAdapter()
     delete source;
     QVERIFY(!adapter.sourceModel());
     QVERIFY(adapter.series().isEmpty());
+}
+
+void ChartTests::modelAdapterCellRanges()
+{
+    QStandardItemModel source(4, 3);
+    const auto put = [&](int row, int column, const QVariant& value) {
+        source.setData(source.index(row, column), value);
+    };
+    const double x[] = {20, 10, 20, 30};
+    for (int row = 0; row < 4; ++row) {
+        put(row, 0, x[row]);
+        put(row, 1, row + 1);
+        put(row, 2, row + 10);
+    }
+    FluentChartModelAdapter adapter;
+    adapter.setSourceModel(&source);
+    adapter.setSeriesVisible(1, false);
+    TestLine line;
+    line.setModel(&adapter);
+    QSignalSpy detail(&adapter, &FluentChartModel::pointsChanged);
+    QSignalSpy legacy(&adapter, &FluentChartModel::dataChanged);
+    const int initialUpdates = line.dataUpdates;
+    put(2, 2, 80);
+    QCOMPARE(line.dataUpdates, initialUpdates);
+    QCOMPARE(detail.takeFirst(), (QList<QVariant>{1, 1}));
+    QCOMPARE(legacy.size(), 1);
+    QCOMPARE(adapter.series().at(1).points, (QVector<QPointF>{{10, 11}, {20, 10}, {20, 80}, {30, 13}}));
+
+    source.setData(source.index(2, 1), 90, Qt::UserRole);
+    QVERIFY(detail.isEmpty());
+    {
+        const QSignalBlocker block(&source);
+        put(1, 0, 20);
+        put(1, 1, QStringLiteral("unavailable"));
+        put(2, 0, 10);
+        put(2, 1, 42);
+    }
+    emit source.dataChanged(source.index(1, 0), source.index(2, 1), {});
+    QCOMPARE(detail.takeFirst(), (QList<QVariant>{0, 1}));
+    QCOMPARE(adapter.series().at(0).points, (QVector<QPointF>{{10, 42}, {20, 1}, {30, 4}}));
+    QCOMPARE(adapter.series().at(1).points, (QVector<QPointF>{{10, 80}, {20, 10}, {20, 11}, {30, 13}}));
+    put(1, 1, 12);
+    QCOMPARE(adapter.series().at(0).points, (QVector<QPointF>{{10, 42}, {20, 1}, {20, 12}, {30, 4}}));
+    put(0, 0, QVariant());
+    QCOMPARE(adapter.series().at(0).points, (QVector<QPointF>{{10, 42}, {20, 12}, {30, 4}}));
+    QVERIFY(!adapter.series().at(1).visible);
+
+    // Public point setters are still available on an adapter. The next source
+    // update restores the mappings even if a caller replaced that series.
+    adapter.setPoints(0, {{-5, 0}});
+    put(2, 1, 45);
+    QCOMPARE(adapter.series().at(0).points, (QVector<QPointF>{{10, 45}, {20, 12}, {30, 4}}));
 }
 
 void ChartTests::nearestAndDecimation()

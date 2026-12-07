@@ -19,9 +19,13 @@ public:
     void setDataRole(int role);
 
 private:
+    void updateCells(const QModelIndex& first, const QModelIndex& last, const QVector<int>& roles);
     void refresh();
     void rebuild(const QVector<FluentChartSeries>& columnSettings);
     QPointer<QAbstractItemModel> source_;
+    QVector<double> xByRow_;
+    QVector<QVector<int>> sourceRows_;
+    quint64 mappedRevision_ = 0;
     int role_ = Qt::DisplayRole;
 };
 

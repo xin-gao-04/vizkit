@@ -33,9 +33,17 @@ public:
 signals:
     void dataChanged();
     void seriesChanged();
+    // Inclusive series indexes for point edits. Both are -1 for a full replacement.
+    void pointsChanged(int firstSeries, int lastSeries);
+
+protected:
+    QVector<FluentChartSeries>& editSeries() { return series_; }
+    quint64 pointsRevision() const { return pointsRevision_; }
+    void notifyPointsChanged(int firstSeries, int lastSeries, bool structureChanged = false);
 
 private:
     QVector<FluentChartSeries> series_;
+    quint64 pointsRevision_ = 0;
 };
 
 }} // namespace vizkit::fluent

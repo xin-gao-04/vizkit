@@ -45,6 +45,7 @@ protected:
     void setNavigationEnabled(bool enabled);
     void paintChart(QPainter& painter) override;
     void chartDataChanged() override;
+    bool needsPointUpdate(int firstSeries, int lastSeries) const override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;

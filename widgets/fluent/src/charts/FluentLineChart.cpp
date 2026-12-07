@@ -123,6 +123,12 @@ void FluentLineChart::chartDataChanged()
         setView({qMax(xRange_.minimum, fullRange_.minimum), qMin(xRange_.maximum, fullRange_.maximum)}, false);
 }
 
+bool FluentLineChart::needsPointUpdate(int firstSeries, int lastSeries) const
+{
+    // Hidden series still contribute to the navigation range.
+    return FluentChartBase::needsPointUpdate(firstSeries, lastSeries) || !(dataXRange() == fullRange_);
+}
+
 void FluentLineChart::invalidatePlot()
 {
     dirty_ = true;

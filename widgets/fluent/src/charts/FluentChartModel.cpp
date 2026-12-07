@@ -56,8 +56,15 @@ void FluentChartModel::setSeries(QVector<FluentChartSeries> series)
         }
     }
     series_ = std::move(series);
-    if (changed)
+    notifyPointsChanged(-1, -1, changed);
+}
+
+void FluentChartModel::notifyPointsChanged(int firstSeries, int lastSeries, bool structureChanged)
+{
+    ++pointsRevision_;
+    if (structureChanged)
         emit seriesChanged();
+    emit pointsChanged(firstSeries, lastSeries);
     emit dataChanged();
 }
 
@@ -73,7 +80,7 @@ void FluentChartModel::setPoints(int index, QVector<QPointF> points, QVector<qre
     orderPoints(points, pointSizes);
     series_[index].points = std::move(points);
     series_[index].pointSizes = std::move(pointSizes);
-    emit dataChanged();
+    notifyPointsChanged(index, index);
 }
 
 void FluentChartModel::setSeriesVisible(int index, bool visible)
