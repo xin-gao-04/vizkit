@@ -13,7 +13,9 @@
 #include <QApplication>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QPointer>
 #include <QVBoxLayout>
+#include <QtMath>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,6 +35,13 @@ using Marker = FluentTimeline::Marker;
 constexpr std::array<double, 7> speeds{{0.25, 0.5, 1, 2, 4, 8, 16}};
 
 int space(S size) { return T::space(size); }
+
+qreal trackX(Range visible, const QRectF& bounds, qint64 time)
+{
+    const auto span = visible.last - visible.first;
+    return span ? bounds.left() + bounds.width() * (static_cast<qreal>(time - visible.first) / span)
+                : bounds.left();
+}
 
 Range orderedRange(qint64 first, qint64 last, Range bounds)
 {
@@ -267,10 +276,7 @@ QRectF FluentTimeline::trackRect() const
 
 qreal FluentTimeline::positionForTime(qint64 time) const
 {
-    const auto bounds = trackRect();
-    const auto span = visible_.last - visible_.first;
-    const auto offset = qBound(range_.first, time, range_.last) - visible_.first;
-    return span ? bounds.left() + bounds.width() * (static_cast<qreal>(offset) / span) : bounds.left();
+    return trackX(visible_, trackRect(), qBound(range_.first, time, range_.last));
 }
 
 qint64 FluentTimeline::timeAtPosition(qreal x) const
@@ -311,6 +317,10 @@ void FluentTimeline::addMarker(const Marker& marker)
     auto item = marker;
     item.time = qMax<qint64>(0, item.time);
     item.duration = qMax<qint64>(0, item.duration);
+    if (item.id == pressedMarker_)
+        pressedMarker_.clear();
+    if (item.id == tooltipMarker_)
+        tooltip_->hide();
     markers_.insert(item.id, item);
     markersDirty_ = true;
     update(trackArea_->geometry());
@@ -320,6 +330,8 @@ bool FluentTimeline::removeMarker(const QString& id)
 {
     if (!markers_.remove(id))
         return false;
+    if (id == pressedMarker_)
+        pressedMarker_.clear();
     markersDirty_ = true;
     tooltip_->hide();
     update(trackArea_->geometry());
@@ -332,6 +344,7 @@ void FluentTimeline::clearMarkers()
     sortedMarkers_.clear();
     durations_.clear();
     markersDirty_ = false;
+    pressedMarker_.clear();
     tooltip_->hide();
     update(trackArea_->geometry());
 }
@@ -349,20 +362,18 @@ void FluentTimeline::rebuildMarkerIndex() const
     });
     durations_.clear();
     qint64 furthest = 0;
+    // A span covered by an earlier span cannot own any columns.
     for (int i = 0; i < sortedMarkers_.size(); ++i) {
         const auto& marker = sortedMarkers_.at(i);
         if (marker.duration) {
             const auto end = markerEnd(marker);
-            furthest = qMax(furthest, end);
-            durations_.append({i, end, furthest});
+            if (end > furthest) {
+                furthest = end;
+                durations_.append({i, end});
+            }
         }
     }
     markersDirty_ = false;
-}
-
-qreal FluentTimeline::markerY() const
-{
-    return trackRect().center().y();
 }
 
 QRectF FluentTimeline::loopHandle(qint64 time, bool out) const
@@ -374,42 +385,61 @@ QRectF FluentTimeline::loopHandle(qint64 time, bool out) const
     return QRectF(out ? x : x - width, bounds.bottom() - height, width, height);
 }
 
-QPair<qint64, qint64> FluentTimeline::markerHitWindow(qreal x) const
-{
-    const auto radius = space(S::Xs);
-    return {timeAtPosition(x - radius), timeAtPosition(x + radius)};
-}
-
 const FluentTimeline::Marker* FluentTimeline::markerAtPoint(const QPointF& point) const
 {
     const auto bounds = trackRect();
-    if (!bounds.contains(point) || qAbs(point.y() - markerY()) > space(S::S))
+    const auto y = bounds.center().y();
+    const int gap = space(S::Xs);
+    const qreal deviceScale = devicePixelRatioF();
+    if (!bounds.adjusted(-gap, 0, gap, 0).contains(point))
         return nullptr;
     rebuildMarkerIndex();
-    const auto window = markerHitWindow(point.x());
-    const auto lower = [this](qint64 time) {
-        return std::lower_bound(sortedMarkers_.cbegin(), sortedMarkers_.cend(), time,
-                                [](const Marker& marker, qint64 value) { return marker.time < value; });
-    };
-    const auto time = timeAtPosition(point.x());
-    const auto after = lower(time);
-    const Marker* best = nullptr;
-    if (after != sortedMarkers_.cend() && after->time <= window.second)
-        best = &*after;
-    if (after != sortedMarkers_.cbegin() && (after - 1)->time >= window.first &&
-        (!best || time - (after - 1)->time <= best->time - time))
-        best = &*lower((after - 1)->time);
-    if (best)
-        return best;
+    const auto columnAt = [&](qint64 time) { return qRound(trackX(visible_, bounds, time) * deviceScale); };
+    if (qAbs(point.y() - y) < gap) {
+        const auto first = std::lower_bound(sortedMarkers_.cbegin(), sortedMarkers_.cend(), visible_.first,
+            [](const Marker& marker, qint64 value) { return marker.time < value; });
+        const auto last = std::upper_bound(first, sortedMarkers_.cend(), visible_.last,
+            [](qint64 value, const Marker& marker) { return value < marker.time; });
+        const auto xFor = [&](const Marker& marker) { return trackX(visible_, bounds, marker.time); };
+        const auto after = std::partition_point(first, last,
+            [&](const Marker& marker) { return xFor(marker) < point.x(); });
+        auto best = last;
+        const auto consider = [&](QVector<Marker>::const_iterator candidate) {
+            const int column = columnAt(candidate->time);
+            const auto drawn = std::partition_point(first, candidate,
+                [&](const Marker& marker) { return columnAt(marker.time) < column; });
+            if (qAbs(point.x() - xFor(*drawn)) <= gap &&
+                (best == last || qAbs(point.x() - xFor(*drawn)) < qAbs(point.x() - xFor(*best))))
+                best = drawn;
+            return drawn;
+        };
+        if (after != first)
+            consider(after - 1);
+        if (after != last && xFor(*consider(after)) < point.x()) {
+            const int column = columnAt(after->time);
+            const auto next = std::partition_point(after, last,
+                [&](const Marker& marker) { return columnAt(marker.time) <= column; });
+            if (next != last)
+                consider(next);
+        }
+        if (best != last)
+            return &*best;
+    }
 
-    // The first prefix reaching this time identifies a span covering it,
+    // The first end past this column identifies the only possible owner,
     // including spans whose start is outside the viewport.
-    const auto duration = std::lower_bound(durations_.cbegin(), durations_.cend(), time,
-        [](const Duration& item, qint64 value) { return item.furthestEnd < value; });
-    if (duration != durations_.cend()) {
-        const auto& marker = sortedMarkers_.at(duration->markerIndex);
-        if (marker.time <= time)
-            return &marker;
+    if (point.x() >= bounds.left() && point.x() < bounds.right() && y <= point.y() &&
+        point.y() <= y + gap + T::stroke(FluentStroke::Thicker)) {
+        const int column = qFloor(point.x() * deviceScale);
+        const auto duration = std::partition_point(durations_.cbegin(), durations_.cend(),
+            [&](const Duration& item) {
+                return columnAt(qBound(visible_.first, item.end, visible_.last)) <= column;
+            });
+        if (duration != durations_.cend()) {
+            const auto& marker = sortedMarkers_.at(duration->markerIndex);
+            if (marker.time < visible_.last && columnAt(qMax(marker.time, visible_.first)) <= column)
+                return &marker;
+        }
     }
     return nullptr;
 }
@@ -433,6 +463,7 @@ bool FluentTimeline::event(QEvent* event)
             tooltip_->showNear(QRect(point, point));
             return true;
         }
+        tooltip_->hide();
         break;
     }
     case QEvent::Leave:
@@ -440,11 +471,19 @@ bool FluentTimeline::event(QEvent* event)
         break;
     case QEvent::Hide:
         tooltip_->hide();
-        drag_ = Drag::None;
-        break;
+        Q_FALLTHROUGH();
     case QEvent::UngrabMouse:
+    {
+        const bool scrubbing = drag_ == Drag::Scrub;
+        const auto time = lastScrubTime_;
         drag_ = Drag::None;
-        break;
+        pressedMarker_.clear();
+        const QPointer<FluentTimeline> guard(this);
+        const bool handled = QWidget::event(event);
+        if (guard && scrubbing)
+            emit scrubFinished(time);
+        return handled;
+    }
     default:
         break;
     }
@@ -456,10 +495,7 @@ void FluentTimeline::paintEvent(QPaintEvent*)
     const auto& tokens = FluentTheme::instance().tokens();
     const auto bounds = trackRect();
     const auto span = visible_.last - visible_.first;
-    const auto xFor = [&](qint64 time) {
-        return span ? bounds.left() + bounds.width() * (static_cast<qreal>(time - visible_.first) / span)
-                    : bounds.left();
-    };
+    const auto xFor = [&](qint64 time) { return trackX(visible_, bounds, time); };
     const auto inView = [this](qint64 time) { return time >= visible_.first && time <= visible_.last; };
     const auto panel = QRectF(trackArea_->geometry()).adjusted(0, 0, -1, -1);
     const auto radius = T::radius(FluentRadius::Medium);
@@ -511,46 +547,33 @@ void FluentTimeline::paintEvent(QPaintEvent*)
     const auto markerColor = [&](const Marker& marker) {
         return isEnabled() && marker.color.isValid() ? marker.color : accent;
     };
-    // Both passes cull by time first. Draw one pin and one merged span per
-    // occupied physical pixel column.
-    const qreal deviceScale = p.device()->devicePixelRatioF();
+    const qreal deviceScale = devicePixelRatioF();
     p.save();
     p.setClipRect(bounds.adjusted(-gap, 0, gap, 0));
-    auto duration = std::lower_bound(durations_.cbegin(), durations_.cend(), visible_.first,
-        [](const Duration& item, qint64 value) { return item.furthestEnd < value; });
-    int column = -1;
-    qreal left = 0;
-    qreal right = 0;
-    QColor fill;
-    const auto drawSpan = [&] {
-        if (column >= 0)
-            p.fillRect(QRectF(left, y + gap, right - left, T::stroke(FluentStroke::Thicker)), fill);
-    };
+    auto duration = std::upper_bound(durations_.cbegin(), durations_.cend(), visible_.first,
+        [](qint64 value, const Duration& item) { return value < item.end; });
+    // The earliest covering span owns each column, matching hit testing.
+    int coveredThrough = qRound(bounds.left() * deviceScale);
+    const int finalColumn = qRound(bounds.right() * deviceScale);
     for (; duration != durations_.cend(); ++duration) {
         const auto& marker = sortedMarkers_.at(duration->markerIndex);
         if (marker.time > visible_.last)
             break;
-        if (duration->end <= visible_.first)
+        const int last = qRound(xFor(qMin(duration->end, visible_.last)) * deviceScale);
+        if (last <= coveredThrough)
             continue;
-        const auto startX = xFor(qMax(marker.time, visible_.first));
-        const auto endX = xFor(qMin(duration->end, visible_.last));
-        const int pixel = qRound(startX * deviceScale);
-        if (pixel != column) {
-            drawSpan();
-            column = pixel;
-            left = startX;
-            right = startX;
-        }
-        if (endX > right) {
-            right = endX;
-            fill = markerColor(marker);
-        }
+        const int first = qMax(coveredThrough, qRound(xFor(qMax(marker.time, visible_.first)) * deviceScale));
+        if (first < last)
+            p.fillRect(QRectF(first / deviceScale, y + gap, (last - first) / deviceScale,
+                             T::stroke(FluentStroke::Thicker)), markerColor(marker));
+        coveredThrough = last;
+        if (coveredThrough == finalColumn)
+            break;
     }
-    drawSpan();
 
     auto marker = std::lower_bound(sortedMarkers_.cbegin(), sortedMarkers_.cend(), visible_.first,
         [](const Marker& item, qint64 value) { return item.time < value; });
-    column = -1;
+    int column = -1;
     p.setPen(Qt::NoPen);
     for (; marker != sortedMarkers_.cend() && marker->time <= visible_.last; ++marker) {
         const qreal x = xFor(marker->time);
@@ -602,6 +625,10 @@ void FluentTimeline::keyPressEvent(QKeyEvent* event)
 
 void FluentTimeline::mousePressEvent(QMouseEvent* event)
 {
+    if (drag_ != Drag::None) {
+        event->ignore();
+        return;
+    }
     const auto point = event->localPos();
     const auto bounds = trackRect();
     if (!QRectF(trackArea_->geometry()).contains(point)) {
@@ -617,6 +644,7 @@ void FluentTimeline::mousePressEvent(QMouseEvent* event)
     setFocus(Qt::MouseFocusReason);
     tooltip_->hide();
     pressPosition_ = point;
+    dragButton_ = event->button();
     const auto onHandle = [&](qint64 time, bool out) {
         return time >= visible_.first && time <= visible_.last && loopHandle(time, out).contains(point);
     };
@@ -681,21 +709,25 @@ void FluentTimeline::mouseMoveEvent(QMouseEvent* event)
 
 void FluentTimeline::mouseReleaseEvent(QMouseEvent* event)
 {
-    if (drag_ == Drag::None || (event->button() != Qt::LeftButton && event->button() != Qt::MiddleButton)) {
+    if (drag_ == Drag::None || event->button() != dragButton_) {
         QWidget::mouseReleaseEvent(event);
         return;
     }
+    event->accept();
+    const QPointer<FluentTimeline> guard(this);
     moveDrag(event->localPos());
+    if (!guard)
+        return;
     const auto completed = drag_;
     drag_ = Drag::None;
-    if (completed == Drag::Marker && markerAt(event->localPos()) == pressedMarker_) {
-        const auto id = pressedMarker_;
-        emit seekRequested(pressTime_);
-        emit markerClicked(id);
+    const auto id = std::exchange(pressedMarker_, QString());
+    if (completed == Drag::Marker && !id.isEmpty() && markerAt(event->localPos()) == id) {
+        emit seekRequested(qBound(range_.first, pressTime_, range_.last));
+        if (guard)
+            emit markerClicked(id);
     } else if (completed == Drag::Scrub) {
         emit scrubFinished(lastScrubTime_);
     }
-    event->accept();
 }
 
 void FluentTimeline::wheelEvent(QWheelEvent* event)
@@ -705,10 +737,15 @@ void FluentTimeline::wheelEvent(QWheelEvent* event)
         return;
     }
     const auto delta = event->angleDelta();
-    if (event->modifiers().testFlag(Qt::ControlModifier) && delta.y()) {
-        zoomAt(std::pow(2.0, delta.y() / 480.0), event->posF().x());
+    const auto pixels = event->pixelDelta();
+    if (event->modifiers().testFlag(Qt::ControlModifier)) {
+        const qreal steps = delta.y() ? delta.y() / 120.0 : pixels.y() / 40.0;
+        if (!steps) {
+            QWidget::wheelEvent(event);
+            return;
+        }
+        zoomAt(std::pow(2.0, steps / 4.0), event->posF().x());
     } else if (visible_.last - visible_.first < range_.last - range_.first) {
-        const auto pixels = event->pixelDelta();
         if (!pixels.isNull())
             panFrom(visible_.first, -(pixels.x() ? pixels.x() : pixels.y()));
         else

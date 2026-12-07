@@ -41,6 +41,26 @@ public:
             (qstrncmp(context, fluentContext, sizeof(fluentContext) - 1) != 0 && qstrcmp(context, "FluentDataGrid") != 0))
             return {};
 
+        if (qstrcmp(context, "vizkit::fluent::FluentTimeline") == 0) {
+            static constexpr Message timeline[] = {
+                {"Timeline", "时间轴"},
+                {"Start", "起点"},
+                {"End", "终点"},
+                {"Play", "播放"},
+                {"Pause", "暂停"},
+                {"Loop", "循环"},
+                {"Jump to start", "跳到起点"},
+                {"Jump to end", "跳到终点"},
+                {"Step back", "后退一步"},
+                {"Step forward", "前进一步"},
+                {"Playback speed", "播放速度"},
+                {"Loop playback", "循环播放"},
+                {"Space plays or pauses. Left and Right step. Home and End seek to the limits.",
+                 "按空格播放或暂停，按左右方向键逐步移动，按 Home 或 End 跳到起点或终点。"},
+            };
+            return lookup(timeline, source);
+        }
+
         static constexpr Message controls[] = {
             {"Dismiss message", "关闭消息"},
             {"Cancel", "取消"},

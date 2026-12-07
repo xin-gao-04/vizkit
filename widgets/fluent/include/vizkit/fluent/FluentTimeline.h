@@ -77,6 +77,7 @@ signals:
     void speedChanged(double speed);
     void seekRequested(qint64 time);
     void stepRequested(int direction);
+    // Also closes an interrupted scrub at its last requested time.
     void scrubFinished(qint64 time);
     void markerClicked(const QString& id);
     void loopEnabledChanged(bool enabled);
@@ -97,14 +98,11 @@ private:
     struct Duration {
         int markerIndex;
         qint64 end;
-        qint64 furthestEnd;
     };
 
     void updateTimeLabels();
     void togglePlayback();
-    qreal markerY() const;
     QRectF loopHandle(qint64 time, bool out) const;
-    QPair<qint64, qint64> markerHitWindow(qreal x) const;
     void rebuildMarkerIndex() const;
     const Marker* markerAtPoint(const QPointF& position) const;
     void moveDrag(const QPointF& position);
@@ -125,6 +123,7 @@ private:
     bool playing_ = false;
     TimeFormatter formatter_;
     Drag drag_ = Drag::None;
+    Qt::MouseButton dragButton_ = Qt::NoButton;
     QPointF pressPosition_;
     qint64 pressTime_ = 0;
     qint64 lastScrubTime_ = 0;

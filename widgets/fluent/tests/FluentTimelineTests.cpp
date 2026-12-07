@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QImage>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTest>
 #include <QWheelEvent>
@@ -34,9 +35,10 @@ void dragTo(FluentTimeline& timeline, const QPoint& point, Qt::MouseButton butto
     QApplication::sendEvent(&timeline, &move);
 }
 
-void wheel(FluentTimeline& timeline, const QPoint& point, int delta, Qt::KeyboardModifiers modifiers)
+void wheel(FluentTimeline& timeline, const QPoint& point, int delta, Qt::KeyboardModifiers modifiers,
+           int pixels = 0)
 {
-    QWheelEvent event(point, timeline.mapToGlobal(point), QPoint(), QPoint(0, delta), Qt::NoButton,
+    QWheelEvent event(point, timeline.mapToGlobal(point), QPoint(0, pixels), QPoint(0, delta), Qt::NoButton,
                       modifiers, Qt::NoScrollPhase, false);
     QApplication::sendEvent(&timeline, &event);
 }
@@ -50,8 +52,11 @@ class FluentTimelineTests : public QObject
 private slots:
     void hostStateAndFormatting();
     void scrubAndKeyboard();
+    void scrubInterruption();
+    void deletionOnSeek();
     void speedAndLoopControls();
     void markerHitAndSeek();
+    void markerColumnsAndReplacement();
     void loopRangeHandles();
     void cursorZoomAndPan();
     void themePainting();
@@ -168,6 +173,50 @@ void FluentTimelineTests::speedAndLoopControls()
     QCOMPARE(loopChanged.count(), 1);
 }
 
+void FluentTimelineTests::scrubInterruption()
+{
+    FluentTimeline timeline;
+    showTimeline(timeline);
+    QSignalSpy seek(&timeline, &FluentTimeline::seekRequested);
+    QSignalSpy complete(&timeline, &FluentTimeline::scrubFinished);
+    const auto start = trackPoint(timeline, 10000);
+    const auto middle = trackPoint(timeline, 20000);
+    const auto end = trackPoint(timeline, 30000);
+    QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, start);
+    dragTo(timeline, middle);
+    QEvent ungrab(QEvent::UngrabMouse);
+    QApplication::sendEvent(&timeline, &ungrab);
+    QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, end);
+    QCOMPARE(seek.count(), 2);
+    QCOMPARE(complete.count(), 1);
+    QCOMPARE(complete.first(), seek.last());
+
+    showTimeline(timeline);
+    QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, start);
+    connect(&timeline, &FluentTimeline::seekRequested, &timeline, &QWidget::hide);
+    QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, end);
+    QCOMPARE(seek.count(), 4);
+    QCOMPARE(complete.count(), 2);
+    QCOMPARE(complete.last(), seek.last());
+}
+
+void FluentTimelineTests::deletionOnSeek()
+{
+    for (bool marker : {false, true}) {
+        QPointer<FluentTimeline> timeline = new FluentTimeline;
+        showTimeline(*timeline);
+        const auto start = trackPoint(*timeline, 10000);
+        if (marker)
+            timeline->addMarker({QStringLiteral("marker"), 10000, {}, {}});
+        QTest::mousePress(timeline, Qt::LeftButton, Qt::NoModifier, start);
+        connect(timeline.data(), &FluentTimeline::seekRequested, this, [widget = timeline.data()] { delete widget; });
+        const auto end = marker ? start : trackPoint(*timeline, 20000);
+        QMouseEvent release(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(timeline, &release);
+        QVERIFY(timeline.isNull());
+    }
+}
+
 void FluentTimelineTests::markerHitAndSeek()
 {
     FluentTimeline timeline;
@@ -196,6 +245,47 @@ void FluentTimelineTests::markerHitAndSeek()
     QCOMPARE(timeline.markerAt(trackPoint(timeline, 42000)), QStringLiteral("later"));
     timeline.clearMarkers();
     QVERIFY(timeline.markerAt(trackPoint(timeline, 42000)).isEmpty());
+}
+
+void FluentTimelineTests::markerColumnsAndReplacement()
+{
+    FluentTimeline timeline;
+    showTimeline(timeline);
+    timeline.setRange(0, 600000);
+    const auto id = QStringLiteral("first");
+    const auto later = QStringLiteral("later");
+    const auto bounds = timeline.trackRect();
+    const qreal scale = timeline.devicePixelRatioF();
+    const qreal x = (qRound(bounds.center().x() * scale) + 0.2) / scale;
+    const auto time = timeline.timeAtPosition(x);
+    const QPointF sameColumn(timeline.positionForTime(time + 1), bounds.center().y());
+    const QColor firstColor(Qt::red);
+    const QColor laterColor(Qt::blue);
+    timeline.addMarker({id, time, {}, firstColor, 200000});
+    timeline.addMarker({later, time + 1, {}, laterColor, 250000});
+    QCOMPARE(timeline.markerAt(sameColumn), id);
+    const qreal row = bounds.center().y() + 5;
+    const QPointF overlap(timeline.positionForTime(time + 100000), row);
+    const QPointF tail(timeline.positionForTime(time + 220000), row);
+    QCOMPARE(timeline.markerAt(overlap), id);
+    QCOMPARE(timeline.markerAt(tail), later);
+    const auto image = timeline.grab().toImage();
+    QCOMPARE(image.pixelColor((overlap * image.devicePixelRatio()).toPoint()), firstColor);
+    QCOMPARE(image.pixelColor((tail * image.devicePixelRatio()).toPoint()), laterColor);
+    QVERIFY(timeline.markerAt(QPointF(sameColumn.x(), bounds.center().y() - 7)).isEmpty());
+
+    const auto point = trackPoint(timeline, time);
+    QSignalSpy seek(&timeline, &FluentTimeline::seekRequested);
+    QSignalSpy clicked(&timeline, &FluentTimeline::markerClicked);
+    QTest::mousePress(&timeline, Qt::LeftButton, Qt::NoModifier, point);
+    timeline.addMarker({id, time - 1, QStringLiteral("Updated"), {}});
+    QCOMPARE(timeline.markerAt(point), id);
+    QTest::mouseRelease(&timeline, Qt::LeftButton, Qt::NoModifier, point);
+    QVERIFY(seek.isEmpty() && clicked.isEmpty());
+    QTest::mouseClick(&timeline, Qt::LeftButton, Qt::NoModifier, point);
+    QCOMPARE(seek.count(), 1);
+    QCOMPARE(seek.first().at(0).toLongLong(), time - 1);
+    QCOMPARE(clicked.count(), 1);
 }
 
 void FluentTimelineTests::loopRangeHandles()
@@ -242,6 +332,10 @@ void FluentTimelineTests::cursorZoomAndPan()
     wheel(timeline, anchor, 120, Qt::ControlModifier);
     QVERIFY(timeline.visibleRange().last - timeline.visibleRange().first < 30000);
     QVERIFY(qAbs(timeline.timeAtPosition(anchor.x()) - time) <= 1);
+    const auto beforeTouchpad = timeline.visibleRange();
+    wheel(timeline, anchor, 0, Qt::ControlModifier, 40);
+    QVERIFY(timeline.visibleRange().last - timeline.visibleRange().first < beforeTouchpad.last - beforeTouchpad.first);
+    QVERIFY(qAbs(timeline.timeAtPosition(anchor.x()) - time) <= 1);
     const auto beforePan = timeline.visibleRange();
     wheel(timeline, anchor, -120, Qt::NoModifier);
     QVERIFY(timeline.visibleRange().first > beforePan.first);
@@ -269,7 +363,8 @@ void FluentTimelineTests::themePainting()
     theme.setMode(old);
     QVERIFY(!light.isNull() && !dark.isNull());
     const QPoint sample = trackPoint(timeline, 35000) + QPoint(0, 11);
-    QVERIFY(light.pixelColor(sample).lightness() > dark.pixelColor(sample).lightness());
+    QVERIFY(light.pixelColor(sample * light.devicePixelRatio()).lightness() >
+            dark.pixelColor(sample * dark.devicePixelRatio()).lightness());
 }
 
 void FluentTimelineTests::denseMarkers()
@@ -293,8 +388,12 @@ void FluentTimelineTests::denseMarkers()
     const double hitMs = timer.nsecsElapsed() / 1000000.0;
     qInfo("10,000 markers: add %.2f ms, first render %.2f ms, 1,000 hits %.2f ms", addMs, paintMs, hitMs);
     QCOMPARE(hits, 1000);
+#ifdef NDEBUG
     QVERIFY(paintMs < 50);
     QVERIFY(addMs < 100 && hitMs < 50);
+#else
+    QVERIFY(paintMs < 250 && addMs < 500 && hitMs < 250);
+#endif
 }
 
 int main(int argc, char** argv)

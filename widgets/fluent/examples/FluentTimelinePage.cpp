@@ -24,6 +24,11 @@ public:
         timer_.setTimerType(Qt::PreciseTimer);
         timer_.setInterval(16);
         connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
+        connect(timeline_, &FluentTimeline::speedChanged, this, [this](double speed) {
+            if (timer_.isActive())
+                tick();
+            speed_ = speed;
+        });
     }
 
     void play()
@@ -32,6 +37,7 @@ public:
             seek(timeline_->isLoopEnabled() ? timeline_->loopRange().first : timeline_->range().first);
         elapsed_.start();
         previousNs_ = 0;
+        speed_ = timeline_->speed();
         timer_.start();
     }
 
@@ -39,6 +45,8 @@ public:
 
     void seek(qint64 time)
     {
+        if (timer_.isActive())
+            previousNs_ = elapsed_.nsecsElapsed();
         fractionalMs_ = 0;
         publish(time);
     }
@@ -53,7 +61,7 @@ private:
     void tick()
     {
         const auto elapsedNs = elapsed_.nsecsElapsed();
-        const double advance = (elapsedNs - previousNs_) / 1000000.0 * timeline_->speed() + fractionalMs_;
+        const double advance = (elapsedNs - previousNs_) / 1000000.0 * speed_ + fractionalMs_;
         previousNs_ = elapsedNs;
         const auto wholeMs = static_cast<qint64>(advance);
         fractionalMs_ = advance - wholeMs;
@@ -73,6 +81,7 @@ private:
     QTimer timer_;
     QElapsedTimer elapsed_;
     qint64 previousNs_ = 0;
+    double speed_ = 1;
     double fractionalMs_ = 0;
 };
 
