@@ -12,16 +12,20 @@
 #include <QImage>
 #include <QKeyEvent>
 #include <QLinearGradient>
+#include <QMap>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
 #include <QScrollArea>
 #include <QShortcut>
+#include <QShortcutEvent>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QTextStream>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QWheelEvent>
+#include <functional>
 #include <utility>
 
 namespace gallery {
@@ -487,7 +491,7 @@ void GalleryWindow::openSettings()
     layout->addStretch();
 }
 
-bool GalleryWindow::captureTour(const QString& outputDirectory)
+bool GalleryWindow::captureTour(const QString& outputDirectory, const QString& clip)
 {
     const QDir directory(outputDirectory);
     if (!QDir().mkpath(directory.absolutePath()))
@@ -498,62 +502,181 @@ bool GalleryWindow::captureTour(const QString& outputDirectory)
     if (auto* focused = QApplication::focusWidget())
         focused->clearFocus();
 
-    const auto showPage = [this](const char* id) {
-        for (const auto& page : pages()) {
-            if (qstrcmp(page.id, id) == 0) {
-                openPage(page);
-                return true;
-            }
-        }
-        return false;
-    };
     static constexpr int fps = 12;
-    const int totalFrames = 36 * fps;
+    using Action = std::function<void()>;
+    QMap<int, Action> actions;
+    const auto at = [&actions](double seconds, Action action) {
+        actions.insert(qRound(seconds * fps), std::move(action));
+    };
+    bool ready = true;
+    QPointer<QWidget> popup;
+    const auto closePopup = [&popup] {
+        if (popup)
+            popup->hide();
+        popup.clear();
+    };
+    const auto pageAt = [this, &at, &ready, &closePopup](double seconds, const char* id) {
+        at(seconds, [this, &ready, &closePopup, id] {
+            closePopup();
+            for (const auto& page : pages()) {
+                if (qstrcmp(page.id, id) == 0) {
+                    openPage(page);
+                    return;
+                }
+            }
+            ready = false;
+        });
+    };
+    const auto pickerName = QStringLiteral("gallery-picker-sample");
+    const auto showCombo = [&] {
+        if (auto* combo = scroll_->widget()->findChild<FluentComboBox*>(pickerName)) {
+            combo->showPopup();
+            popup = combo->findChild<FluentPopupSurface*>();
+        }
+        ready = popup && popup->isVisible();
+    };
+    const auto typeFilter = [&](const QString& text) {
+        auto* editor = scroll_->widget()->findChild<FluentAutoComplete*>(pickerName);
+        if (!editor) {
+            ready = false;
+            return;
+        }
+        editor->insert(text);
+        editor->showPopup();
+        popup = editor->findChild<FluentPopupSurface*>();
+        ready = popup && popup->isVisible();
+    };
+    const auto zoomLine = [&] {
+        auto* chart = scroll_->widget()->findChild<FluentLineChart*>();
+        if (!chart) {
+            ready = false;
+            return;
+        }
+        const QPoint point = chart->rect().center();
+        QWheelEvent wheel(point, chart->mapToGlobal(point), {}, QPoint(0, 240),
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(chart, &wheel);
+        ready = wheel.isAccepted();
+    };
+    const auto moreChartsAt = [&pageAt](double start, double interval) {
+        pageAt(start, "area-chart");
+        pageAt(start + interval, "bar-chart");
+        pageAt(start + 2 * interval, "scatter-chart");
+        pageAt(start + 3 * interval, "pie-chart");
+        pageAt(start + 4 * interval, "sparkline");
+    };
+
+    double duration = 8;
+    if (clip == QStringLiteral("home")) {
+        at(2, [this] { openHome(QStringLiteral("Collections")); });
+        at(3.5, [this, &ready] {
+            auto* shortcut = findChild<QShortcut*>(QString(), Qt::FindDirectChildrenOnly);
+            if (!shortcut) {
+                ready = false;
+                return;
+            }
+            QShortcutEvent find(shortcut->key(), shortcut->id());
+            QApplication::sendEvent(shortcut, &find);
+        });
+        at(4, [this] { search_->insert(QStringLiteral("Spin")); });
+        at(4.5, [this] { search_->insert(QStringLiteral("Box")); });
+        at(6, [this, &ready] {
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(search_, &enter);
+            ready = scroll_->widget()->findChild<FluentSpinBox*>() != nullptr;
+        });
+    } else if (clip == QStringLiteral("collections")) {
+        pageAt(0, "data-grid");
+        at(1.5, [this, &ready] {
+            auto* grid = scroll_->widget()->findChild<FluentDataGrid*>();
+            ready = grid != nullptr;
+            if (grid)
+                grid->selectRow(4);
+        });
+        pageAt(3.5, "tree-view");
+        at(5, [this, &ready] {
+            auto* tree = scroll_->widget()->findChild<FluentTreeView*>();
+            ready = tree != nullptr;
+            if (tree)
+                tree->expand(tree->model()->index(1, 0));
+        });
+    } else if (clip == QStringLiteral("inputs")) {
+        duration = 9;
+        pageAt(0, "text-input");
+        pageAt(2, "combo-box");
+        at(3, showCombo);
+        pageAt(5, "auto-complete");
+        at(5.5, [this, &pickerName] {
+            if (auto* editor = scroll_->widget()->findChild<FluentAutoComplete*>(pickerName)) {
+                editor->setFocus();
+                editor->clear();
+            }
+        });
+        at(6, [&] { typeFilter(QStringLiteral("pa")); });
+        at(7, [&] { typeFilter(QStringLiteral("per")); });
+    } else if (clip == QStringLiteral("dialogs")) {
+        duration = 9;
+        pageAt(0, "flyout");
+        at(1, [&] {
+            auto* content = scroll_->widget();
+            auto* trigger = content->findChild<QAbstractButton*>(QStringLiteral("gallery-surface-trigger"));
+            if (trigger) {
+                trigger->click();
+                popup = content->findChild<QWidget*>(QStringLiteral("gallery-surface-capture"));
+            }
+            ready = popup && popup->isVisible();
+        });
+        pageAt(3.25, "info-bar");
+        pageAt(6.25, "command-bar");
+    } else if (clip == QStringLiteral("charts-line")) {
+        duration = 9;
+        pageAt(0, "line-chart");
+        at(1.25, zoomLine);
+        at(2.25, zoomLine);
+        pageAt(4, "realtime-chart");
+    } else if (clip == QStringLiteral("charts-more")) {
+        duration = 10;
+        moreChartsAt(0, 2);
+    } else if (clip == QStringLiteral("theme")) {
+        at(2, [this] { themeButtons_.at(1)->click(); });
+        at(4.25, [this] { accent_->click(); });
+        at(6.25, [this] { accent_->click(); });
+    } else if (clip.isEmpty()) {
+        duration = 36;
+        pageAt(3, "data-grid");
+        pageAt(6, "tree-view");
+        pageAt(9, "combo-box");
+        at(10, showCombo);
+        pageAt(12, "navigation-view");
+        pageAt(14, "info-bar");
+        at(16, [this] { themeButtons_.at(1)->click(); });
+        at(17, [this] { openHome(); });
+        at(18, [this] { accent_->click(); });
+        pageAt(20, "line-chart");
+        pageAt(23, "realtime-chart");
+        moreChartsAt(26, 2);
+    } else {
+        return false;
+    }
+
+    const int totalFrames = qRound(duration * fps);
     int frame = 0;
-    QPointer<FluentPopupSurface> popup;
+    const auto runAction = [&] {
+        const auto action = actions.constFind(frame);
+        if (action != actions.cend())
+            action.value()();
+    };
     QEventLoop loop;
     QTimer timer;
     timer.setTimerType(Qt::PreciseTimer);
     connect(&timer, &QTimer::timeout, &loop, [&] {
-        bool ready = true;
-        switch (frame) {
-        case 3 * fps: ready = showPage("data-grid"); break;
-        case 6 * fps: ready = showPage("tree-view"); break;
-        case 9 * fps: ready = showPage("combo-box"); break;
-        case 10 * fps: {
-            auto* combo = scroll_->widget()->findChild<FluentComboBox*>(QStringLiteral("gallery-picker-sample"));
-            if (combo) {
-                combo->showPopup();
-                popup = combo->findChild<FluentPopupSurface*>();
-            }
-            ready = popup && popup->isVisible();
-            break;
-        }
-        case 12 * fps:
-            if (popup)
-                popup->hide();
-            popup.clear();
-            ready = showPage("navigation-view");
-            break;
-        case 14 * fps: ready = showPage("info-bar"); break;
-        case 16 * fps: themeButtons_.at(1)->click(); break;
-        case 17 * fps: openHome(); break;
-        case 18 * fps: accent_->click(); break;
-        case 20 * fps: ready = showPage("line-chart"); break;
-        case 23 * fps: ready = showPage("realtime-chart"); break;
-        case 26 * fps: ready = showPage("area-chart"); break;
-        case 28 * fps: ready = showPage("bar-chart"); break;
-        case 30 * fps: ready = showPage("scatter-chart"); break;
-        case 32 * fps: ready = showPage("pie-chart"); break;
-        case 34 * fps: ready = showPage("sparkline"); break;
-        }
         if (!ready) {
             loop.exit(1);
             return;
         }
 
         auto image = grab();
-        if (popup) {
+        if (popup && popup->isVisible()) {
             QPainter painter(&image);
             painter.drawPixmap(mapFromGlobal(popup->mapToGlobal(QPoint())), popup->grab());
         }
@@ -564,7 +687,10 @@ bool GalleryWindow::captureTour(const QString& outputDirectory)
         }
         if (++frame == totalFrames)
             loop.quit();
+        else
+            runAction();
     });
+    runAction();
     timer.start(1000 / fps);
     return loop.exec() == 0 && frame == totalFrames;
 }

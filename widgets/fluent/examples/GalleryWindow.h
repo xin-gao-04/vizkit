@@ -21,7 +21,7 @@ class GalleryWindow : public QWidget
 public:
     explicit GalleryWindow(QWidget* parent = nullptr);
     bool captureAll(const QString& outputDirectory);
-    bool captureTour(const QString& outputDirectory);
+    bool captureTour(const QString& outputDirectory, const QString& clip = QString());
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

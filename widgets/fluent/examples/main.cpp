@@ -23,12 +23,19 @@ int main(int argc, char* argv[])
                                    QStringLiteral("directory"));
     const QCommandLineOption tour(QStringLiteral("demo-tour"), QStringLiteral("Capture a timed gallery tour at 12 fps."),
                                   QStringLiteral("directory"));
+    const QCommandLineOption clip(QStringLiteral("tour-clip"),
+                                  QStringLiteral("Capture a focused --demo-tour clip: home, collections, inputs, dialogs, "
+                                                 "charts-line, charts-more, or theme."),
+                                  QStringLiteral("name"));
     const QCommandLineOption exitTime(QStringLiteral("auto-exit"), QStringLiteral("Close after a delay."),
                                       QStringLiteral("milliseconds"));
     arguments.addOption(smoke);
     arguments.addOption(tour);
+    arguments.addOption(clip);
     arguments.addOption(exitTime);
     arguments.process(app);
+    if (arguments.isSet(clip) && (!arguments.isSet(tour) || arguments.value(clip).isEmpty()))
+        arguments.showHelp(2);
 
     int timeout = 0;
     if (arguments.isSet(exitTime)) {
@@ -42,7 +49,9 @@ int main(int argc, char* argv[])
     if (arguments.isSet(smoke)) {
         QTimer::singleShot(0, &window, [&] { app.exit(window.captureAll(arguments.value(smoke)) ? 0 : 1); });
     } else if (arguments.isSet(tour)) {
-        QTimer::singleShot(0, &window, [&] { app.exit(window.captureTour(arguments.value(tour)) ? 0 : 1); });
+        QTimer::singleShot(0, &window, [&] {
+            app.exit(window.captureTour(arguments.value(tour), arguments.value(clip)) ? 0 : 1);
+        });
     } else if (timeout > 0) {
         QTimer::singleShot(timeout, &app, &QApplication::quit);
     }

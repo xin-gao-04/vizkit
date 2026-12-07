@@ -12,9 +12,25 @@ All demo data is generated locally and fictional. New widgets follow the [compon
 
 ## Fluent 2
 
-![VizKit Fluent Gallery tour showing controls, navigation, theme changes, and 2D charts](docs/assets/fluent-gallery.gif)
-
 `vizkit::fluent` brings inputs, data collections, navigation, and feedback together in a Fluent 2-inspired Qt Widgets library with shared typography, spacing, and color tokens. The Charts category includes line, realtime trend, area, bar, scatter, pie, and sparkline widgets. Explore the controls with fictional data in the searchable `VizKitFluentGallery`, and switch between light and dark themes or cycle the accent colors live. [Fluent host guide](docs/fluent.md)
+
+<table>
+<tr>
+<td><img src="docs/assets/fluent-tour-home.gif" width="420" alt="Gallery Home, category navigation, and search"><br><strong>Home and search</strong> · Browse a category and open a search result.</td>
+<td><img src="docs/assets/fluent-tour-collections.gif" width="420" alt="DataGrid row selection and TreeView branch expansion"><br><strong>Collections</strong> · Select a row and expand a branch.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/fluent-tour-inputs.gif" width="420" alt="TextInput, ComboBox dropdown, and AutoComplete filtering"><br><strong>Inputs</strong> · Open a dropdown and type to filter suggestions.</td>
+<td><img src="docs/assets/fluent-tour-dialogs.gif" width="420" alt="Gallery flyout, InfoBar messages, and CommandBar"><br><strong>Feedback and commands</strong> · Flyout, InfoBar, and CommandBar.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/fluent-tour-charts-line.gif" width="420" alt="Line chart zoom and streaming Realtime Trend chart"><br><strong>Line and Realtime Trend</strong> · Zoom into readings and watch live samples.</td>
+<td><img src="docs/assets/fluent-tour-charts-more.gif" width="420" alt="Area, bar, scatter, pie, donut, and sparkline examples"><br><strong>More charts</strong> · Area, bar, scatter, pie and donut, and sparkline.</td>
+</tr>
+<tr>
+<td colspan="2" align="center"><img src="docs/assets/fluent-tour-theme.gif" width="420" alt="Gallery Home changes from light to dark with violet and teal accents"><br><strong>Theme and accent</strong> · Switch to dark and cycle accent colors on Home.</td>
+</tr>
+</table>
 
 ## Network topology
 
@@ -68,7 +84,9 @@ controls reduced motion.
 Run `VizKitFluentGallery.exe --smoke <directory>` to capture the pages and
 interactive surfaces offscreen in both themes, or run
 `VizKitFluentGallery.exe --demo-tour <directory>` to capture the window tour
-as numbered PNG frames at 12 fps. The QuickStart executable shows a small
+as numbered PNG frames at 12 fps. Add `--tour-clip <name>` to record one clip
+(`home`, `collections`, `inputs`, `dialogs`, `charts-line`, `charts-more`, or
+`theme`). The QuickStart executable shows a small
 host window with a text input and a live theme toggle.
 [Light preview](docs/assets/fluent-gallery-light.png) · [Dark preview](docs/assets/fluent-gallery-dark.png)
 
