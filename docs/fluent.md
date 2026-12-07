@@ -282,14 +282,18 @@ For an existing Qt item model, create a `FluentChartModelAdapter`, call
 The adapter reads the root rows, uses column zero for X and each remaining
 column for a named Y series. It reads `Qt::DisplayRole` by default, accepts
 numeric X, `QDateTime` or `QDate` (midnight UTC), and skips invalid cells.
-The adapter rebuilds on source edits. Use the realtime API for high-rate feeds.
+The adapter updates the changed cells. Model resets and structural changes
+rebuild the series.
 
 For realtime data, submit nondecreasing timestamps per series on the GUI
 thread. For a worker-thread source, deliver batches through a queued Qt
 connection. The ring evicts the oldest points when full. A single timer
-publishes pending samples together, up to the configured refresh rate.
-`metrics()` reports actual paints per second, accepted points per second and
-mean chart paint duration over approximately one second.
+publishes pending samples together, up to the configured refresh rate. The
+plot reads the published ring directly. Reading `model()->series()` produces
+the full published window, including the sample just before the window when
+available for interpolation. Read the series again after a model change.
+`metrics()` reports actual paints per second, accepted points per second,
+mean paint time and mean publication time over approximately one second.
 
 ### Performance
 

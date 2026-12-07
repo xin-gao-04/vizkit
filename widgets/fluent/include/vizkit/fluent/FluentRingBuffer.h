@@ -46,9 +46,16 @@ public:
 
     void clear()
     {
-        for (int i = 0; i < size_; ++i)
+        discardOldest(size_);
+    }
+
+    void discardOldest(int count)
+    {
+        count = qBound(0, count, size_);
+        for (int i = 0; i < count; ++i)
             storage_[offset(i)] = T{};
-        head_ = size_ = 0;
+        size_ -= count;
+        head_ = size_ == 0 ? 0 : offset(count);
     }
 
     // Retain the newest samples when shrinking.

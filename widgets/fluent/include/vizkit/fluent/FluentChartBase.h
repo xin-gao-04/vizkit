@@ -52,7 +52,7 @@ signals:
     void legendPositionChanged(LegendPosition position);
 
 protected:
-    const QVector<FluentChartSeries>& series() const;
+    virtual const QVector<FluentChartSeries>& series() const;
     QColor seriesColor(int index) const;
     QString seriesLabel(int index) const;
     QRectF chartRect() const { return chartRect_; }

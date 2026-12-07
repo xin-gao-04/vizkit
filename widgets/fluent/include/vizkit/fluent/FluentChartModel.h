@@ -24,7 +24,7 @@ class FluentChartModel : public QObject
 
 public:
     explicit FluentChartModel(QObject* parent = nullptr) : QObject(parent) {}
-    const QVector<FluentChartSeries>& series() const { return series_; }
+    const QVector<FluentChartSeries>& series() const { return publishedSeries(); }
     void setSeries(QVector<FluentChartSeries> series);
     void setPoints(int index, QVector<QPointF> points);
     void setPoints(int index, QVector<QPointF> points, QVector<qreal> pointSizes);
@@ -37,6 +37,8 @@ signals:
     void pointsChanged(int firstSeries, int lastSeries);
 
 protected:
+    virtual const QVector<FluentChartSeries>& publishedSeries() const { return series_; }
+    const QVector<FluentChartSeries>& storedSeries() const { return series_; }
     QVector<FluentChartSeries>& editSeries() { return series_; }
     quint64 pointsRevision() const { return pointsRevision_; }
     void notifyPointsChanged(int firstSeries, int lastSeries, bool structureChanged = false);

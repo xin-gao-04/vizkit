@@ -238,6 +238,7 @@ private slots:
     void themesAndStates();
     void legendAndNavigation();
     void realtimeMetricsAndPause();
+    void realtimeWrappedWindow();
     void sparklineVariants();
     void sparklineDelegate();
 };
@@ -794,6 +795,7 @@ void ChartTests::realtimeMetricsAndPause()
     QVERIFY(metrics.framesPerSecond > 0);
     QVERIFY(metrics.pushesPerSecond > metrics.framesPerSecond);
     QVERIFY(metrics.averagePaintMs > 0);
+    QVERIFY(metrics.averagePublishMs > 0);
     QVERIFY(!chart.model()->series().first().points.isEmpty());
 
     chart.setPaused(true);
@@ -813,6 +815,53 @@ void ChartTests::realtimeMetricsAndPause()
     QEvent leave(QEvent::Leave);
     QApplication::sendEvent(&chart, &leave);
     QVERIFY(!chart.isPaused());
+}
+
+void ChartTests::realtimeWrappedWindow()
+{
+    constexpr qint64 epoch = 1800000000000;
+    FluentRealtimeChart chart;
+    chart.setMaximumPoints(8);
+    chart.setWindowDuration(5);
+    chart.setSeriesNames({QStringLiteral("East"), QStringLiteral("West")});
+    for (int i = 0; i < 8; ++i)
+        QVERIFY(chart.append(0, epoch + i, i));
+    QVERIFY(chart.append(1, epoch, 10));
+    chart.show();
+    const auto* model = chart.model();
+    const auto first = model->series().at(0).points;
+    QCOMPARE(first.size(), 7);
+    QCOMPARE(first.first(), QPointF(epoch + 1, 1)); // The point before the window for interpolation.
+    QVERIFY(model->series().at(1).points.isEmpty());
+    chart.setPaused(true);
+    for (int i = 8; i < 19; ++i)
+        QVERIFY(chart.append(0, epoch + i, i));
+    chart.setMaximumPoints(3);
+    chart.setMaximumPoints(10);
+    for (int i = 19; i < 22; ++i)
+        QVERIFY(chart.append(0, epoch + i, i));
+    QVERIFY(!chart.append(0, epoch, -1));
+    QCOMPARE(model->series().at(0).points, first);
+
+    chart.setPaused(false);
+    QTRY_COMPARE(chart.visibleRange().maximum, static_cast<double>(epoch + 21));
+    QVector<QPointF> expected;
+    for (int i = 16; i < 22; ++i)
+        expected.append(QPointF(epoch + i, i));
+    QCOMPARE(model->series().at(0).points, expected);
+    chart.setWindowDuration(4);
+    QTRY_COMPARE(chart.visibleRange().minimum, static_cast<double>(epoch + 17));
+    QCOMPARE(model->series().at(0).points, expected);
+    chart.setSeriesVisible(0, false);
+    QVERIFY(!model->series().at(0).visible);
+    QCOMPARE(model->series().at(0).points, expected);
+
+    chart.setMaximumPoints(6);
+    QVERIFY(chart.append(0, epoch + 22, -50));
+    QTRY_COMPARE(chart.visibleRange().maximum, static_cast<double>(epoch + 22));
+    expected.removeFirst();
+    expected.append(QPointF(epoch + 22, -50));
+    QCOMPARE(model->series().at(0).points, expected);
 }
 
 void ChartTests::sparklineVariants()

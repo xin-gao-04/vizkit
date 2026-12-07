@@ -8,6 +8,8 @@
 
 namespace vizkit { namespace fluent {
 
+namespace detail { class ChartPoints; }
+
 class FluentLineChart : public FluentChartBase
 {
     Q_OBJECT
@@ -40,6 +42,9 @@ protected:
 
     virtual QVector<AreaBand> areaBands() const { return {}; }
     virtual double markerY(int seriesIndex, QPointF point) const;
+    virtual detail::ChartPoints seriesPoints(int index) const;
+    virtual void drawPolyline(QPainter& painter, const QPolygonF& points) const;
+    bool hasPlotData() const override;
     void setAreaFill(bool gradient);
     virtual FluentChartRange dataXRange() const;
     void setNavigationEnabled(bool enabled);

@@ -151,7 +151,7 @@ void area()
     measure("stacked_area_3x100k_cached_paint", [&](int) { chart.repaint(); });
 }
 
-bool realtime(BenchApplication& app, int capacity, const char* name)
+bool realtime(BenchApplication& app, int capacity, const QByteArray& name)
 {
     constexpr qint64 epoch = 1800000000000;
     FluentRealtimeChart chart;
@@ -166,6 +166,8 @@ bool realtime(BenchApplication& app, int capacity, const char* name)
         append(i);
     show(chart);
     Samples total;
+    Samples publish;
+    Samples paint;
     QEventLoop loop;
     QTimer watchdog;
     watchdog.setSingleShot(true);
@@ -183,10 +185,15 @@ bool realtime(BenchApplication& app, int capacity, const char* name)
         app.frame = nullptr;
         if (app.paintMs < 0)
             return false;
-        if (i >= 0)
+        if (i >= 0) {
             total.add(app.publishMs + app.paintMs);
+            publish.add(app.publishMs);
+            paint.add(app.paintMs);
+        }
     }
-    total.report(name);
+    total.report((name + "_publish_paint").constData());
+    publish.report((name + "_publish_only").constData());
+    paint.report((name + "_paint_only").constData());
     return true;
 }
 
@@ -241,8 +248,8 @@ int main(int argc, char** argv)
     if (run("area"))
         area();
     if (run("realtime") &&
-        (!realtime(app, 4096, "realtime_4096x2_publish_paint") ||
-         !realtime(app, 100000, "realtime_100k_x2_publish_paint")))
+        (!realtime(app, 4096, "realtime_4096x2") ||
+         !realtime(app, 100000, "realtime_100k_x2")))
         return 1;
     if (run("grid"))
         grid();

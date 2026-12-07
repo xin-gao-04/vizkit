@@ -1,6 +1,7 @@
 #include <vizkit/fluent/FluentLineChart.h>
 
 #include "ChartAxes.h"
+#include "ChartPoints.h"
 
 #include <vizkit/fluent/FluentChartMath.h>
 #include <vizkit/fluent/FluentTheme.h>
@@ -178,6 +179,25 @@ FluentChartRange FluentLineChart::dataXRange() const
     return FluentAxis::normalized(result);
 }
 
+detail::ChartPoints FluentLineChart::seriesPoints(int index) const
+{
+    return detail::ChartPoints(series().at(index).points);
+}
+
+void FluentLineChart::drawPolyline(QPainter& painter, const QPolygonF& points) const
+{
+    painter.drawPolyline(points);
+}
+
+bool FluentLineChart::hasPlotData() const
+{
+    for (int i = 0; i < series().size(); ++i) {
+        if (series().at(i).visible && !seriesPoints(i).isEmpty())
+            return true;
+    }
+    return false;
+}
+
 void FluentLineChart::chartDataChanged()
 {
     const bool following = xRange_ == fullRange_ || !navigationEnabled_;
@@ -209,36 +229,36 @@ FluentChartRange FluentLineChart::autoYRange(const QVector<AreaBand>& bands) con
         range = first ? FluentChartRange{y, y} : FluentChartRange{qMin(range.minimum, y), qMax(range.maximum, y)};
         first = false;
     };
-    const auto includeSeries = [this, &include](const QVector<QPointF>& points) {
+    const auto includeSeries = [this, &include](detail::ChartPoints points) {
         if (points.isEmpty() || points.last().x() < xRange_.minimum || points.first().x() > xRange_.maximum)
             return;
-        const auto start = lowerX(points, xRange_.minimum);
-        const auto end = upperX(points, xRange_.maximum);
-        for (auto point = start; point != end; ++point)
-            include(point->y());
+        const int start = points.bound(xRange_.minimum);
+        const int end = points.bound(xRange_.maximum, true, start);
+        for (int i = start; i < end; ++i)
+            include(points.at(i).y());
         // Include interpolated values where a segment crosses an edge of the window.
         const auto includeEdge = [this, &include](QPointF left, QPointF right, double x) {
             const double fraction = FluentAxis::fraction({left.x(), right.x()}, x);
             include(interpolation_ == Interpolation::Step ? left.y()
                 : FluentAxis::valueAt({left.y(), right.y()}, qBound(0.0, fraction, 1.0)));
         };
-        if (start != points.cbegin() && start != points.cend() && start->x() > xRange_.minimum)
-            includeEdge(*(start - 1), *start, xRange_.minimum);
-        if (end != points.cend() && end != points.cbegin() && (end - 1)->x() < xRange_.maximum)
-            includeEdge(*(end - 1), *end, xRange_.maximum);
+        if (start > 0 && start < points.size() && points.at(start).x() > xRange_.minimum)
+            includeEdge(points.at(start - 1), points.at(start), xRange_.minimum);
+        if (end < points.size() && end > 0 && points.at(end - 1).x() < xRange_.maximum)
+            includeEdge(points.at(end - 1), points.at(end), xRange_.maximum);
     };
     if (fillArea_) {
         for (const auto& band : bands) {
-            includeSeries(band.edge);
+            includeSeries(detail::ChartPoints(band.edge));
             if (band.baseline.isEmpty())
                 include(0);
             else
-                includeSeries(band.baseline);
+                includeSeries(detail::ChartPoints(band.baseline));
         }
     } else {
-        for (const auto& item : series()) {
-            if (item.visible)
-                includeSeries(item.points);
+        for (int i = 0; i < series().size(); ++i) {
+            if (series().at(i).visible)
+                includeSeries(seriesPoints(i));
         }
     }
     return first ? range : FluentAxis::padded(range, yPadding);
@@ -398,7 +418,7 @@ void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<
         for (int i = 0; i < series().size(); ++i) {
             const auto& item = series().at(i);
             if (item.visible)
-                add(i, FluentChartMath::decimate(item.points, xRange_, columns), {});
+                add(i, detail::decimate(seriesPoints(i), xRange_, columns), {});
         }
     }
     painter.save();
@@ -423,7 +443,7 @@ void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<
         const QColor ink = seriesColor(line.index);
         if (!line.polyline.isEmpty()) {
             painter.setPen(QPen(ink, T::stroke(FluentStroke::Thick), Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
-            painter.drawPolyline(line.polyline);
+            drawPolyline(painter, line.polyline);
         } else {
             painter.setPen(QPen(ink, T::stroke(FluentStroke::Thick), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             painter.drawPath(line.path);
@@ -459,15 +479,16 @@ void FluentLineChart::paintHover(QPainter& painter) const
         const auto& item = series().at(i);
         if (!item.visible)
             continue;
-        const int index = FluentChartMath::nearestX(item.points, x);
+        const auto samples = seriesPoints(i);
+        const int index = samples.nearest(x);
         if (index < 0)
             continue;
-        auto point = item.points.at(index);
+        auto point = samples.at(index);
         if (point.x() < xRange_.minimum || point.x() > xRange_.maximum) {
             const int inside = index + (point.x() < xRange_.minimum ? 1 : -1);
-            if (inside < 0 || inside >= item.points.size())
+            if (inside < 0 || inside >= samples.size())
                 continue;
-            point = item.points.at(inside);
+            point = samples.at(inside);
             if (point.x() < xRange_.minimum || point.x() > xRange_.maximum)
                 continue;
         }

@@ -1,5 +1,6 @@
 #include <vizkit/fluent/FluentChartMath.h>
 
+#include "ChartPoints.h"
 #include <algorithm>
 #include <cmath>
 #include <QtMath>
@@ -19,33 +20,27 @@ FluentChartRange boundedWindow(FluentChartRange full, double first, double width
 
 int FluentChartMath::nearestX(const QVector<QPointF>& points, double x)
 {
-    if (points.isEmpty() || !std::isfinite(x))
-        return -1;
-    const auto first = points.cbegin();
-    const auto last = points.cend();
-    const auto next = std::lower_bound(first, last, x, [](QPointF point, double value) { return point.x() < value; });
-    if (next == first)
-        return 0;
-    if (next == last || x - (next - 1)->x() <= next->x() - x)
-        return static_cast<int>(next - first) - 1;
-    return static_cast<int>(next - first);
+    return detail::ChartPoints(points).nearest(x);
 }
 
 QVector<QPointF> FluentChartMath::decimate(const QVector<QPointF>& points, FluentChartRange range, int columns)
 {
+    return detail::decimate(detail::ChartPoints(points), range, columns);
+}
+
+QVector<QPointF> detail::decimate(ChartPoints points, FluentChartRange range, int columns)
+{
     if (points.isEmpty() || columns <= 0 || points.last().x() < range.minimum || points.first().x() > range.maximum)
         return {};
-    const auto lower = std::lower_bound(points.cbegin(), points.cend(), range.minimum,
-                                       [](QPointF point, double x) { return point.x() < x; });
-    const auto upper = std::upper_bound(lower, points.cend(), range.maximum,
-                                       [](double x, QPointF point) { return x < point.x(); });
-    const auto first = lower == points.cbegin() ? lower : lower - 1;
-    const auto last = upper == points.cend() ? upper : upper + 1;
+    const int lower = points.bound(range.minimum);
+    const int upper = points.bound(range.maximum, true, lower);
+    const int first = qMax(0, lower - 1);
+    const int last = qMin(points.size(), upper + 1);
     QVector<QPointF> result;
     if ((last - first) / 4 <= columns) {
-        result.reserve(static_cast<int>(last - first));
-        for (auto point = first; point != last; ++point)
-            result.append(*point);
+        result.reserve(last - first);
+        for (int point = first; point != last; ++point)
+            result.append(points.at(point));
         return result;
     }
 
@@ -53,22 +48,22 @@ QVector<QPointF> FluentChartMath::decimate(const QVector<QPointF>& points, Fluen
         const double position = qBound(0.0, FluentAxis::fraction(range, x), 1.0);
         return qMin(columns - 1, static_cast<int>(position * columns));
     };
-    for (auto start = first; start != last;) {
+    for (int start = first; start != last;) {
         auto low = start;
         auto high = start;
-        const int key = column(start->x());
+        const int key = column(points.at(start).x());
         auto end = start + 1;
-        for (; end != last && column(end->x()) == key; ++end) {
-            if (end->y() < low->y())
+        for (; end != last && column(points.at(end).x()) == key; ++end) {
+            if (points.at(end).y() < points.at(low).y())
                 low = end;
-            if (end->y() > high->y())
+            if (points.at(end).y() > points.at(high).y())
                 high = end;
         }
         const auto selected = {start, qMin(low, high), qMax(low, high), end - 1};
         auto previous = last;
         for (auto point : selected) {
             if (point != previous)
-                result.append(*point);
+                result.append(points.at(point));
             previous = point;
         }
         start = end;

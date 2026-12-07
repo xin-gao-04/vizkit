@@ -17,10 +17,11 @@ public:
         double framesPerSecond = 0;
         double pushesPerSecond = 0;
         double averagePaintMs = 0;
+        double averagePublishMs = 0;
     };
 
     explicit FluentRealtimeChart(QWidget* parent = nullptr);
-    const FluentChartModel* model() const { return stream_; }
+    const FluentChartModel* model() const;
     // Assigning names configures the series and clears previous samples.
     void setSeriesNames(const QStringList& names);
     // Call on the GUI thread. Each series accepts nondecreasing epoch milliseconds.
@@ -30,7 +31,7 @@ public:
     void setRefreshRate(int framesPerSecond);
     void setPauseOnHover(bool enabled);
     void setPaused(bool paused);
-    void setSeriesVisible(int index, bool visible) { stream_->setSeriesVisible(index, visible); }
+    void setSeriesVisible(int index, bool visible);
     qint64 windowDuration() const { return windowMs_; }
     int maximumPoints() const { return maximumPoints_; }
     int refreshRate() const { return refreshRate_; }
@@ -43,7 +44,10 @@ signals:
     void metricsChanged();
 
 protected:
+    const QVector<FluentChartSeries>& series() const override;
     FluentChartRange dataXRange() const override;
+    detail::ChartPoints seriesPoints(int index) const override;
+    void drawPolyline(QPainter& painter, const QPolygonF& points) const override;
     void enterEvent(QEvent* event) override;
     void leaveEvent(QEvent* event) override;
     void showEvent(QShowEvent* event) override;
@@ -51,14 +55,14 @@ protected:
     void paintEvent(QPaintEvent* event) override;
 
 private:
+    class StreamModel;
     using FluentChartBase::setModel;
     void scheduleFrame();
     void publishFrame();
     void syncPause(bool wasPaused);
     void sampleMetrics();
 
-    FluentChartModel* stream_;
-    QVector<FluentRingBuffer<QPointF>> buffers_;
+    StreamModel* stream_;
     QTimer frameTimer_;
     QTimer metricsTimer_;
     QElapsedTimer frameClock_;
@@ -68,10 +72,12 @@ private:
     FluentChartRange displayedRange_{-30000, 0};
     qint64 windowMs_ = 30000;
     qint64 paintNs_ = 0;
+    qint64 publishNs_ = 0;
     int maximumPoints_ = 4096;
     int refreshRate_ = 60;
     int frames_ = 0;
     int pushes_ = 0;
+    int publications_ = 0;
     bool received_ = false;
     bool pending_ = false;
     bool manualPause_ = false;
