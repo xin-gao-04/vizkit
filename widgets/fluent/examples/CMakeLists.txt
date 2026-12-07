@@ -8,6 +8,8 @@ if(MSVC)
     target_compile_options(VizKitFluentQuickStart PRIVATE /utf-8 /W4)
 endif()
 
+target_sources(VizKitFluentGallery PRIVATE FluentTimelinePage.cpp)
+
 if(WIN32)
     set(VIZKIT_FLUENT_DEPLOY_DIR "${CMAKE_BINARY_DIR}/fluent-gallery" CACHE PATH
         "Destination for the deployed Fluent Gallery")

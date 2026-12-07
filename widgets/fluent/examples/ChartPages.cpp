@@ -292,6 +292,8 @@ void sparklines(QVBoxLayout* page)
 
 } // namespace
 
+void timelinePage(QVBoxLayout* page);
+
 QVector<GalleryPage> chartPages()
 {
     return {
@@ -308,7 +310,9 @@ QVector<GalleryPage> chartPages()
         {"pie-chart", "Charts", "Pie / Donut", "展示各类别的占比，并查看各个扇区的详情。",
             Id::Chart, pieCharts, "FluentPieChart donut doughnut series shares"},
         {"sparkline", "Charts", "Sparkline", "在卡片或 DataGrid 单元格中显示小型趋势图。",
-            Id::Chart, sparklines, "FluentSparkline FluentSparklineDelegate microchart"}
+            Id::Chart, sparklines, "FluentSparkline FluentSparklineDelegate microchart"},
+        {"timeline", "Charts", "时间轴", "控制播放进度，在时间轴上查看事件并设置循环区间。",
+            Id::Clock, timelinePage, "FluentTimeline playback scrub loop"}
     };
 }
 
