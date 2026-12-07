@@ -60,7 +60,7 @@ void propertyGrids(QVBoxLayout* page)
     auto order = property("order", "层级顺序", "Layer", 2);
     order.readOnly = true;
     order.description = QStringLiteral("此值由图层顺序决定，仅供查看。");
-    const QVector<FluentPropertyDescriptor> primary{
+    QVector<FluentPropertyDescriptor> primary{
         property("name", "名称", "Camera", QStringLiteral("Camera A")), speed, mode,
         property("offset", "偏移", "Camera", QPointF(16.0, 8.0)),
         property("enabled", "启用", "Light", true),
@@ -82,7 +82,16 @@ void propertyGrids(QVBoxLayout* page)
                      [log](const QString& id, const QVariant& before, const QVariant& after) {
         log->setText(QStringLiteral("已修改 %1    %2 → %3").arg(id, displayValue(before), displayValue(after)));
     });
-    QObject::connect(multiple, &QCheckBox::toggled, grid, [grid, primary, secondary](bool checked) {
+    QObject::connect(multiple, &QCheckBox::toggled, grid, [grid, primary, secondary](bool checked) mutable {
+        for (auto& property : primary) {
+            const auto values = grid->values(property.id);
+            if (!values.isEmpty())
+                property.value = values.first();
+        }
+        if (!checked) {
+            for (auto& property : secondary)
+                property.value = grid->values(property.id).value(1, property.value);
+        }
         if (checked)
             grid->setPropertySets({primary, secondary});
         else

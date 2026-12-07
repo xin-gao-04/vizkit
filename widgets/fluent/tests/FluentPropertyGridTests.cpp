@@ -5,6 +5,8 @@
 #include <QColorDialog>
 #include <QElapsedTimer>
 #include <QHeaderView>
+#include <QPointer>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTreeWidget>
@@ -81,6 +83,26 @@ public:
     QString tint = QStringLiteral("Blue");
 };
 
+class DynamicProperty : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QVariant setting MEMBER setting NOTIFY settingChanged)
+    Q_PROPERTY(int detail READ detail CONSTANT)
+    Q_PROPERTY(int first MEMBER first NOTIFY pairChanged)
+    Q_PROPERTY(int second MEMBER second NOTIFY pairChanged)
+
+public:
+    int detail() const { return ++detailReads; }
+    mutable int detailReads = 0;
+    QVariant setting = 4;
+    int first = 1;
+    int second = 2;
+
+signals:
+    void settingChanged();
+    void pairChanged();
+};
+
 } // namespace
 
 class PropertyGridTests : public QObject
@@ -94,6 +116,11 @@ private slots:
     void multipleDescriptorSets();
     void objectProperties();
     void multipleObjectsAndDestruction();
+    void destructionDuringWrite();
+    void rebindDuringWrite();
+    void variantAndNotify();
+    void valueConstraintsAndUndo();
+    void preserveComponentDraft();
     void themeGrab();
     void performance();
 };
@@ -202,6 +229,8 @@ void PropertyGridTests::filterAndCollapse()
     QVERIFY(camera->isExpanded());
     tree(grid)->header()->resizeSection(0, 180);
     QCOMPARE(tree(grid)->columnWidth(0), 180);
+    tree(grid)->header()->resizeSection(0, 800);
+    QTRY_VERIFY(tree(grid)->horizontalScrollBar()->maximum() > 0);
 }
 
 void PropertyGridTests::multipleDescriptorSets()
@@ -290,6 +319,132 @@ void PropertyGridTests::multipleObjectsAndDestruction()
     QTRY_VERIFY(grid.propertyIds().contains(QStringLiteral("speed")));
     QCOMPARE(grid.value(enabled).toBool(), true);
     QCOMPARE(edited.size(), 0);
+}
+
+void PropertyGridTests::destructionDuringWrite()
+{
+    Camera camera;
+    auto* deletedGrid = new FluentPropertyGrid;
+    QPointer<FluentPropertyGrid> owner(deletedGrid);
+    deletedGrid->setObjects({&camera});
+    const auto destruction = connect(&camera, &Camera::speedChanged, this, [deletedGrid] { delete deletedGrid; });
+    QVERIFY(!deletedGrid->setValue(QStringLiteral("speed"), 5));
+    QVERIFY(!owner);
+    disconnect(destruction);
+
+    auto* peer = new Camera;
+    FluentPropertyGrid grid;
+    const auto speed = QStringLiteral("speed");
+    grid.setObjects({&camera, peer});
+    const auto removePeer = connect(&camera, &Camera::speedChanged, &grid, [peer] {
+        delete peer;
+        QCoreApplication::processEvents();
+    });
+    grid.resize(600, 240);
+    grid.show();
+    QTRY_VERIFY(editor(grid, speed));
+    QSignalSpy edited(&grid, &FluentPropertyGrid::propertyEdited);
+    enterText(editor(grid, speed)->findChild<QLineEdit*>(), QStringLiteral("9"));
+    disconnect(removePeer);
+    QCOMPARE(edited.size(), 1);
+    QCOMPARE(edited.takeFirst(), (QVariantList{speed, 5, 9}));
+    QTRY_COMPARE(grid.value(speed), QVariant(9));
+}
+
+void PropertyGridTests::rebindDuringWrite()
+{
+    Camera first;
+    Camera second;
+    FluentPropertyGrid grid;
+    const auto speed = QStringLiteral("speed");
+    grid.setObjects({&first, &second});
+    connect(&first, &Camera::speedChanged, &grid, [&grid, &second] { grid.setObjects({&second}); });
+    QVERIFY(!grid.setValue(speed, 9));
+    QCOMPARE(first.speed(), 9);
+    QCOMPARE(second.speed(), 4);
+    QCOMPARE(grid.value(speed), QVariant(4));
+    QVERIFY(grid.setValue(speed, 6));
+    QCOMPARE(second.speed(), 6);
+}
+
+void PropertyGridTests::variantAndNotify()
+{
+    DynamicProperty object;
+    FluentPropertyGrid grid;
+    const auto setting = QStringLiteral("setting");
+    grid.setObjects({&object});
+    grid.resize(600, 280);
+    grid.show();
+    QTRY_VERIFY(editor(grid, setting));
+    QVERIFY(editor(grid, setting)->findChild<FluentSpinBox*>());
+    const auto detailReads = object.detailReads;
+    object.first = 8;
+    object.second = 9;
+    emit object.pairChanged();
+    QCOMPARE(grid.value(QStringLiteral("first")), QVariant(8));
+    QCOMPARE(grid.value(QStringLiteral("second")), QVariant(9));
+    QCOMPARE(object.detailReads, detailReads);
+    QVERIFY(grid.setValue(setting, QStringLiteral("abc")));
+    QCOMPARE(object.setting.userType(), int(QMetaType::QString));
+    QCOMPARE(grid.value(setting), QVariant(QStringLiteral("abc")));
+    QTRY_VERIFY(editor(grid, setting) && editor(grid, setting)->findChild<FluentTextInput*>());
+    enterText(editor(grid, setting)->findChild<FluentTextInput*>(), QStringLiteral("xyz"));
+    QCOMPARE(object.setting, QVariant(QStringLiteral("xyz")));
+
+    DynamicProperty peer;
+    grid.setObjects({&object, &peer});
+    QVERIFY(!grid.propertyIds().contains(setting));
+    peer.setting = QStringLiteral("other");
+    emit peer.settingChanged();
+    QVERIFY(grid.isMixed(setting));
+}
+
+void PropertyGridTests::valueConstraintsAndUndo()
+{
+    FluentPropertyGrid grid;
+    const auto speed = QStringLiteral("speed");
+    auto primary = descriptor(speed, 3);
+    primary.maximum = 10;
+    auto secondary = primary;
+    secondary.value = 5;
+    grid.setPropertySets({{primary}, {secondary}});
+    const auto before = grid.values(speed);
+    QCOMPARE(before, (QVariantList{3, 5}));
+    QVERIFY(!grid.setValue(speed, 100));
+    QVERIFY(!grid.setValues(speed, {7, 100}));
+    QVERIFY(!grid.setValues(speed, {7}));
+    QCOMPARE(grid.values(speed), before);
+    QSignalSpy edited(&grid, &FluentPropertyGrid::propertyEdited);
+    QVERIFY(grid.setValue(speed, 7));
+    QCOMPARE(grid.value(speed), QVariant(7));
+    QVERIFY(grid.setValues(speed, before));
+    QCOMPARE(grid.values(speed), before);
+    QCOMPARE(edited.size(), 0);
+
+    auto mode = descriptor(QStringLiteral("mode"), 0);
+    mode.options = {{QStringLiteral("Auto"), 0}, {QStringLiteral("Manual"), 1}};
+    auto otherMode = mode;
+    otherMode.options[0].text = QStringLiteral("Off");
+    grid.setPropertySets({{mode}, {otherMode}});
+    QVERIFY(grid.propertyIds().isEmpty());
+}
+
+void PropertyGridTests::preserveComponentDraft()
+{
+    FluentPropertyGrid grid;
+    const auto offset = QStringLiteral("offset");
+    grid.setProperties({descriptor(offset, QPointF(3, 9))});
+    grid.resize(600, 200);
+    grid.show();
+    QTRY_VERIFY(editor(grid, offset));
+    auto* x = editor(grid, offset)->findChild<QLineEdit*>();
+    x->setFocus();
+    x->selectAll();
+    QTest::keyClicks(x, "7");
+    QVERIFY(grid.setValue(offset, QPointF(3, 4)));
+    QCOMPARE(x->text(), QStringLiteral("7"));
+    QTest::keyClick(x, Qt::Key_Return);
+    QCOMPARE(grid.value(offset).toPointF(), QPointF(7, 4));
 }
 
 void PropertyGridTests::themeGrab()

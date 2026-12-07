@@ -40,7 +40,7 @@ public:
     ~FluentPropertyGrid() override;
 
     void setProperties(const QVector<FluentPropertyDescriptor>& properties);
-    // Common IDs must have matching value types and options. The first set supplies labels and hints.
+    // Common IDs must have matching value types and option labels/values. The first set supplies other hints.
     void setPropertySets(const QVector<QVector<FluentPropertyDescriptor>>& sets);
     // Objects are caller-owned and must share the GUI thread. NOTIFY signals refresh values.
     void setObjects(const QList<QObject*>& objects, bool includeObjectName = false);
@@ -48,8 +48,14 @@ public:
     QStringList propertyIds() const;
     // Returns an invalid QVariant for a missing or mixed property.
     QVariant value(const QString& id) const;
+    // Returns all values in target order, or an empty list for a missing property.
+    QVariantList values(const QString& id) const;
     bool isMixed(const QString& id) const;
+    // Numeric edits outside the descriptor limits are rejected before any target is written.
+    // A bound setter can change or remove targets during a write, so object writes can partially succeed.
     bool setValue(const QString& id, const QVariant& value);
+    // Restores individual values in target order. The list must match the target count.
+    bool setValues(const QString& id, const QVariantList& values);
 
     QString filterText() const;
     void setFilterText(const QString& text);
@@ -62,12 +68,15 @@ public slots:
     void refresh(); // Rereads bound Q_PROPERTY values, including properties without NOTIFY.
 
 signals:
-    // A mixed value is represented here by a QVariantList in target order.
+    // A mixed value is represented here by a QVariantList in target order. Use setValues() to restore it.
     void propertyEdited(const QString& id, const QVariant& oldValue, const QVariant& newValue);
     void filterTextChanged(const QString& text);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+
+private slots:
+    void objectPropertyChanged();
 
 private:
     struct Impl;

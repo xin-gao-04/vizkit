@@ -15,6 +15,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMetaProperty>
+#include <QPainterPath>
 #include <QPointer>
 #include <QSet>
 #include <QSignalBlocker>
@@ -24,6 +25,7 @@
 #include <QVBoxLayout>
 #include <QWheelEvent>
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 
@@ -36,7 +38,7 @@ using C = FluentColor;
 using Draw = FluentStyleHelper;
 using Descriptor = FluentPropertyDescriptor;
 using Values = QVector<QVariant>;
-using Change = std::function<QVariant(const QVariant&)>;
+using Change = std::function<QVariant(const QVariant&, int)>;
 using Sync = std::function<void(const Values&)>;
 
 constexpr auto small = FluentSize::Small;
@@ -55,18 +57,16 @@ bool mixed(const Values& values)
 
 bool equalValues(const Values& a, const Values& b)
 {
-    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend());
+    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), [](const QVariant& left, const QVariant& right) {
+        return left.userType() == right.userType() && left == right;
+    });
 }
 
 QVariant editValue(const Values& values)
 {
     if (!mixed(values))
         return values.value(0);
-    QVariantList list;
-    list.reserve(values.size());
-    for (const auto& value : values)
-        list.append(value);
-    return list;
+    return values.toList();
 }
 
 QString propertyName(const Descriptor& descriptor)
@@ -79,7 +79,9 @@ bool compatible(const Descriptor& a, const Descriptor& b)
     if (a.value.userType() != b.value.userType() || a.options.size() != b.options.size())
         return false;
     for (int i = 0; i < a.options.size(); ++i) {
-        if (a.options[i].value != b.options[i].value)
+        if (a.options[i].text != b.options[i].text ||
+            a.options[i].value.userType() != b.options[i].value.userType() ||
+            a.options[i].value != b.options[i].value)
             return false;
     }
     return true;
@@ -106,6 +108,8 @@ QString componentName(int type, int part)
 
 QVariant component(const QVariant& value, int part)
 {
+    if (part < 0)
+        return value;
     switch (value.userType()) {
     case QMetaType::QPoint: return part == 0 ? value.toPoint().x() : value.toPoint().y();
     case QMetaType::QPointF: return part == 0 ? value.toPointF().x() : value.toPointF().y();
@@ -118,6 +122,45 @@ QVariant component(const QVariant& value, int part)
     }
     default: return value;
     }
+}
+
+template<class Number>
+QPair<Number, Number> numericRange(const Descriptor& descriptor)
+{
+    const auto minimum = descriptor.minimum.isValid() ? descriptor.minimum.value<Number>() :
+                                                         std::numeric_limits<Number>::lowest();
+    const auto maximum = descriptor.maximum.isValid() ? descriptor.maximum.value<Number>() :
+                                                         std::numeric_limits<Number>::max();
+    return {minimum, qMax(minimum, maximum)};
+}
+
+bool inRange(const Descriptor& descriptor, const QVariant& number)
+{
+    if (number.userType() == QMetaType::Int) {
+        const auto range = numericRange<int>(descriptor);
+        return number.toInt() >= range.first && number.toInt() <= range.second;
+    }
+    if (number.userType() == QMetaType::Double || number.userType() == QMetaType::Float) {
+        const auto range = numericRange<double>(descriptor);
+        const auto value = number.toDouble();
+        return std::isfinite(value) && value >= range.first && value <= range.second;
+    }
+    return true;
+}
+
+bool withinNumericLimits(const Descriptor& descriptor, const QVariant& before, const QVariant& after, int part)
+{
+    if (!descriptor.options.isEmpty())
+        return true;
+    const auto count = componentCount(after.userType());
+    if (part >= 0 || count == 0)
+        return inRange(descriptor, component(after, part));
+    for (int axis = 0; axis < count; ++axis) {
+        const auto number = component(after, axis);
+        if (number != component(before, axis) && !inRange(descriptor, number))
+            return false;
+    }
+    return true;
 }
 
 QVariant withComponent(const QVariant& value, int part, const QVariant& number)
@@ -277,6 +320,16 @@ public:
 
     void display(Number value, bool differs, const QString& placeholder)
     {
+        if (initialized_ && baseline_ == value && differs_ == differs)
+            return;
+        initialized_ = true;
+        resetDisplay(value, differs, placeholder);
+    }
+
+    void resetDisplay(Number value, bool differs, const QString& placeholder)
+    {
+        const QSignalBlocker block(this);
+        const QSignalBlocker blockText(this->lineEdit());
         baseline_ = value;
         differs_ = differs;
         edited_ = false;
@@ -289,10 +342,11 @@ public:
     {
         if (edited_) {
             edited_ = false;
+            initialized_ = false;
             return true;
         }
         if (differs_)
-            display(baseline_, true, this->lineEdit()->placeholderText());
+            resetDisplay(baseline_, true, this->lineEdit()->placeholderText());
         return false;
     }
 
@@ -323,6 +377,7 @@ private:
     Number baseline_ = 0;
     bool differs_ = false;
     bool edited_ = false;
+    bool initialized_ = false;
 };
 
 class ColorSwatch final : public FluentButton
@@ -343,8 +398,22 @@ protected:
         FluentButton::paintEvent(event);
         QPainter painter(this);
         const int pad = space(S::Xs);
-        Draw::roundedRect(painter, rect().adjusted(pad, pad, -pad, -pad), T::radius(FluentRadius::Small),
-                          isEnabled() && value_.isValid() ? value_ : color(C::NeutralBackgroundDisabled),
+        const QRect sample = rect().adjusted(pad, pad, -pad, -pad);
+        const auto radius = T::radius(FluentRadius::Small);
+        if (value_.isValid() && value_.alpha() < 255) {
+            QPainterPath clip;
+            clip.addRoundedRect(sample, radius, radius);
+            painter.save();
+            painter.setClipPath(clip);
+            painter.fillRect(sample, color(C::NeutralBackground1));
+            const int tile = qMax(1, space(S::Xs));
+            for (int y = 0; y < sample.height(); y += tile) {
+                for (int x = (y / tile % 2) * tile; x < sample.width(); x += 2 * tile)
+                    painter.fillRect(sample.x() + x, sample.y() + y, tile, tile, color(C::NeutralStroke2));
+            }
+            painter.restore();
+        }
+        Draw::roundedRect(painter, sample, radius, value_.isValid() ? value_ : color(C::NeutralBackgroundDisabled),
                           color(C::NeutralStroke2));
     }
 
@@ -372,13 +441,13 @@ struct FluentPropertyGrid::Impl
     void rebuild(const QVector<QVector<Descriptor>>& sets);
     void rebuildObjects();
     void clearObjects();
-    void refreshObjects();
+    void refreshObjects(const QSet<QString>& changed = {}, bool all = true);
     void filter();
     void scheduleEditors();
     void updateEditors();
     void createEditor(const QString& id, const Row& row);
     void updateRow(const QString& id, const Row& row);
-    bool apply(const QString& id, const Change& change, bool userEdit);
+    bool apply(QString id, const Change& change, bool userEdit, int part = -1);
 
     template<class Box, class Number>
     void addSpin(Editor& editor, QHBoxLayout* layout, const QString& id, const Descriptor& descriptor, int part);
@@ -395,9 +464,13 @@ struct FluentPropertyGrid::Impl
     QHash<QString, Editor> editors;
     QList<QPointer<QObject>> objects;
     QVector<QMetaObject::Connection> connections;
+    QHash<QObject*, QHash<int, QSet<QString>>> notifications;
+    QSet<QString> pendingProperties;
+    QSet<QString> variantProperties;
     bool includeObjectName = false;
     bool editorUpdatePending = false;
     bool writingObjects = false;
+    bool refreshPending = false;
     unsigned revision = 0;
 };
 
@@ -427,7 +500,7 @@ FluentPropertyGrid::FluentPropertyGrid(QWidget* parent)
     tree->setAllColumnsShowFocus(true);
     tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     tree->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
-    tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    tree->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     tree->setFrameShape(QFrame::NoFrame);
     tree->setItemDelegate(new PropertyDelegate(tree));
     FluentScrollBar::installOn(tree);
@@ -491,9 +564,23 @@ bool FluentPropertyGrid::isMixed(const QString& id) const
     return row != d->rows.cend() && mixed(row->values);
 }
 
+QVariantList FluentPropertyGrid::values(const QString& id) const
+{
+    const auto row = d->rows.constFind(id);
+    return row == d->rows.cend() ? QVariantList() : row->values.toList();
+}
+
 bool FluentPropertyGrid::setValue(const QString& id, const QVariant& value)
 {
-    return d->apply(id, [&](const QVariant&) { return value; }, false);
+    return d->apply(id, [&](const QVariant&, int) { return value; }, false);
+}
+
+bool FluentPropertyGrid::setValues(const QString& id, const QVariantList& values)
+{
+    const auto row = d->rows.constFind(id);
+    if (row == d->rows.cend() || row->values.size() != values.size())
+        return false;
+    return d->apply(id, [&](const QVariant&, int index) { return values.at(index); }, false);
 }
 
 QString FluentPropertyGrid::filterText() const { return d->search->text(); }
@@ -663,11 +750,8 @@ void FluentPropertyGrid::Impl::addSpin(Editor& editor, QHBoxLayout* layout, cons
     auto* spin = new PropertySpin<Box, Number>(editor.widget);
     if (auto* decimal = qobject_cast<FluentDoubleSpinBox*>(spin))
         decimal->setDecimals(qBound(0, descriptor.decimals, 15));
-    const auto minimum = descriptor.minimum.isValid() ? descriptor.minimum.value<Number>() :
-                                                         std::numeric_limits<Number>::lowest();
-    const auto maximum = descriptor.maximum.isValid() ? descriptor.maximum.value<Number>() :
-                                                         std::numeric_limits<Number>::max();
-    spin->setRange(minimum, qMax(minimum, maximum));
+    const auto range = numericRange<Number>(descriptor);
+    spin->setRange(range.first, range.second);
     const auto step = descriptor.step.value<Number>();
     if (step > 0)
         spin->setSingleStep(step);
@@ -825,48 +909,112 @@ void FluentPropertyGrid::Impl::commit(QWidget* editor, const QString& id, const 
 {
     if (editors.value(id).widget != editor || !editor->isEnabled())
         return;
-    apply(id, [&](const QVariant& current) { return withComponent(current, part, value); }, true);
+    const QPointer<FluentPropertyGrid> owner(q);
+    const auto property = id;
+    if (!apply(property, [&](const QVariant& current, int) { return withComponent(current, part, value); }, true, part) &&
+        owner && editors.value(property).widget == editor) {
+        updateRow(property, rows[property]);
+    }
 }
 
-bool FluentPropertyGrid::Impl::apply(const QString& id, const Change& change, bool userEdit)
+bool FluentPropertyGrid::Impl::apply(QString id, const Change& change, bool userEdit, int part)
 {
     auto row = rows.find(id);
     if (row == rows.end() || writingObjects || (row->descriptor.readOnly && (userEdit || !objects.isEmpty())))
         return false;
     const auto old = row->values;
+    const auto name = id.toLatin1();
+    const auto targets = objects;
+    if (!targets.isEmpty() && targets.size() != old.size())
+        return false;
     Values updated;
-    for (const auto& value : old) {
-        auto next = change(value);
-        if (next.userType() != value.userType() && !next.convert(value.userType()))
+    for (int i = 0; i < old.size(); ++i) {
+        if (!targets.isEmpty() && !targets[i])
+            return false;
+        const auto& value = old[i];
+        auto next = change(value, i);
+        const auto* meta = targets.isEmpty() ? nullptr : targets[i]->metaObject();
+        const bool variant = meta && meta->property(meta->indexOfProperty(name.constData())).userType() == QMetaType::QVariant;
+        if (!variant && next.userType() != value.userType() && !next.convert(value.userType()))
+            return false;
+        if (!withinNumericLimits(row->descriptor, value, next, part))
             return false;
         updated.append(next);
     }
 
     bool ok = true;
     const auto version = revision;
-    if (!objects.isEmpty()) {
-        const auto name = id.toLatin1();
-        const auto targets = objects;
+    auto before = old;
+    if (!targets.isEmpty()) {
+        const QPointer<FluentPropertyGrid> owner(q);
         writingObjects = true;
-        for (int i = 0; i < targets.size() && revision == version; ++i) {
-            if (targets[i] && updated[i] != old[i])
-                ok = targets[i]->setProperty(name.constData(), updated[i]) && ok;
+        for (int i = 0; i < targets.size(); ++i) {
+            if (!targets[i]) {
+                ok = false;
+                continue;
+            }
+            if (updated[i].userType() == old[i].userType() && updated[i] == old[i])
+                continue;
+            const bool written = targets[i]->setProperty(name.constData(), updated[i]);
+            if (!owner)
+                return false;
+            if (revision != version) {
+                writingObjects = false;
+                return false;
+            }
+            ok = written && ok;
         }
+        const bool enumerated = !row->descriptor.options.isEmpty();
+        before.clear();
+        updated.clear();
+        for (int i = 0; i < targets.size(); ++i) {
+            if (!targets[i]) {
+                ok = false;
+                continue;
+            }
+            auto current = targets[i]->property(name.constData());
+            if (!owner)
+                return false;
+            if (revision != version) {
+                writingObjects = false;
+                return false;
+            }
+            if (!targets[i]) {
+                ok = false;
+                continue;
+            }
+            before.append(old[i]);
+            updated.append(enumerated ? QVariant(current.toInt()) : current);
+        }
+        auto changed = pendingProperties;
+        pendingProperties.clear();
+        const bool refreshAll = refreshPending;
+        refreshPending = false;
         writingObjects = false;
-        if (revision != version)
-            return false;
-        if (std::any_of(targets.cbegin(), targets.cend(), [](const QPointer<QObject>& object) { return object.isNull(); })) {
-            // The destruction notification will rebuild the common rows after the edit returns.
-            return false;
+        if (updated.size() != targets.size()) {
+            // A setter can process the original destruction notification before the edit returns.
+            QTimer::singleShot(0, q, &FluentPropertyGrid::refresh);
+        } else {
+            const auto type = row->descriptor.value.userType();
+            if (std::any_of(updated.cbegin(), updated.cend(), [type](const QVariant& value) {
+                    return value.userType() != type;
+                })) {
+                rebuildObjects();
+            } else {
+                row->values = updated;
+                updateRow(id, row.value());
+                changed.remove(id);
+                refreshObjects(changed, refreshAll);
+            }
         }
-        refreshObjects();
-        updated = rows[id].values;
-    } else if (!equalValues(updated, old)) {
+        if (!owner)
+            return false;
+    } else {
         row->values = updated;
+        updateRow(id, row.value());
     }
-    updateRow(id, rows[id]);
-    if (userEdit && !equalValues(updated, old))
-        emit q->propertyEdited(id, editValue(old), editValue(updated));
+    if (userEdit && !equalValues(updated, before))
+        emit q->propertyEdited(id, editValue(before), editValue(updated));
     return ok;
 }
 
@@ -874,25 +1022,42 @@ void FluentPropertyGrid::setObjects(const QList<QObject*>& objects, bool include
 {
     d->clearObjects();
     d->includeObjectName = includeObjectName;
-    const auto slot = metaObject()->method(metaObject()->indexOfSlot("refresh()"));
+    const auto slot = metaObject()->method(metaObject()->indexOfSlot("objectPropertyChanged()"));
     for (auto* object : objects) {
         if (!object || object->thread() != thread() || d->objects.contains(object))
             continue;
         d->objects.append(object);
-        d->connections.append(connect(object, &QObject::destroyed, this, [this] {
+        d->connections.append(connect(object, &QObject::destroyed, this, [this](QObject* destroyed) {
+            d->notifications.remove(destroyed);
             QTimer::singleShot(0, this, &FluentPropertyGrid::refresh);
         }));
         const auto* meta = object->metaObject();
-        QSet<int> notifications;
+        auto& notifications = d->notifications[object];
         for (int i = 0; i < meta->propertyCount(); ++i) {
             const auto property = meta->property(i);
-            if (property.isReadable() && property.hasNotifySignal())
-                notifications.insert(property.notifySignalIndex());
+            const auto id = QString::fromLatin1(property.name());
+            if (property.isReadable() && property.hasNotifySignal() &&
+                (includeObjectName || id != QLatin1String("objectName")))
+                notifications[property.notifySignalIndex()].insert(id);
         }
-        for (const int index : qAsConst(notifications))
+        for (const int index : notifications.keys())
             d->connections.append(connect(object, meta->method(index), this, slot));
     }
     d->rebuildObjects();
+}
+
+void FluentPropertyGrid::objectPropertyChanged()
+{
+    const auto source = d->notifications.constFind(sender());
+    if (source == d->notifications.cend())
+        return;
+    const auto properties = source->value(senderSignalIndex());
+    if (properties.isEmpty())
+        return;
+    if (d->writingObjects)
+        d->pendingProperties.unite(properties);
+    else
+        d->refreshObjects(properties, false);
 }
 
 void FluentPropertyGrid::Impl::clearObjects()
@@ -901,12 +1066,22 @@ void FluentPropertyGrid::Impl::clearObjects()
         QObject::disconnect(connection);
     connections.clear();
     objects.clear();
+    notifications.clear();
+    pendingProperties.clear();
+    variantProperties.clear();
+    refreshPending = false;
 }
 
 void FluentPropertyGrid::Impl::rebuildObjects()
 {
+    const QPointer<FluentPropertyGrid> owner(q);
+    const auto version = revision;
+    const auto targets = objects;
+    QSet<QString> variants;
     QVector<QVector<Descriptor>> sets;
-    for (const auto& object : qAsConst(objects)) {
+    for (const auto& object : targets) {
+        if (!object)
+            continue;
         QVector<Descriptor> properties;
         const auto* meta = object->metaObject();
         for (int i = 0; i < meta->propertyCount(); ++i) {
@@ -917,8 +1092,12 @@ void FluentPropertyGrid::Impl::rebuildObjects()
             descriptor.id = QString::fromLatin1(property.name());
             if (!includeObjectName && descriptor.id == QLatin1String("objectName"))
                 continue;
+            if (property.userType() == QMetaType::QVariant)
+                variants.insert(descriptor.id);
             descriptor.readOnly = !property.isWritable() || property.isFlagType();
             descriptor.value = property.read(object);
+            if (!owner || revision != version || !object)
+                return;
             if (property.isEnumType() && !property.isFlagType()) {
                 descriptor.value = descriptor.value.toInt();
                 const auto enumerator = property.enumerator();
@@ -930,31 +1109,66 @@ void FluentPropertyGrid::Impl::rebuildObjects()
         }
         sets.append(properties);
     }
+    variantProperties = variants;
     rebuild(sets);
 }
 
-void FluentPropertyGrid::Impl::refreshObjects()
+void FluentPropertyGrid::Impl::refreshObjects(const QSet<QString>& changed, bool all)
 {
-    if (objects.isEmpty() || writingObjects)
+    if (objects.isEmpty() || (!all && changed.isEmpty()))
         return;
+    if (writingObjects) {
+        refreshPending = refreshPending || all;
+        return;
+    }
     const int before = objects.size();
     objects.removeAll(QPointer<QObject>());
     if (objects.size() != before) {
         rebuildObjects();
         return;
     }
-    for (auto row = rows.begin(); row != rows.end(); ++row) {
-        const auto name = row.key().toLatin1();
+    const auto properties = all ? ids : changed.values();
+    const auto targets = objects;
+    const auto version = revision;
+    const QPointer<FluentPropertyGrid> owner(q);
+    for (const auto& id : properties) {
+        auto row = rows.find(id);
+        if (row == rows.end()) {
+            if (variantProperties.contains(id)) {
+                rebuildObjects();
+                return;
+            }
+            continue;
+        }
+        const auto name = id.toLatin1();
+        const bool enumerated = !row->descriptor.options.isEmpty();
+        const int type = row->descriptor.value.userType();
         Values values;
-        for (const auto& object : qAsConst(objects)) {
+        for (const auto& object : targets) {
+            if (!object)
+                return;
             auto value = object->property(name.constData());
-            if (!row->descriptor.options.isEmpty())
+            if (!owner || revision != version)
+                return;
+            if (enumerated)
                 value = value.toInt();
+            if (value.userType() != type) {
+                rebuildObjects();
+                return;
+            }
             values.append(value);
         }
         if (!equalValues(values, row->values)) {
             row->values = values;
-            updateRow(row.key(), row.value());
+            updateRow(id, row.value());
+        }
+    }
+    if (all) {
+        for (const auto& id : qAsConst(variantProperties)) {
+            if (!rows.contains(id)) {
+                rebuildObjects();
+                return;
+            }
         }
     }
 }
