@@ -118,6 +118,19 @@ void setupSpin(QAbstractSpinBox* box, QLineEdit* editor, std::function<FluentSiz
     QObject::connect(&FluentTheme::instance(), &FluentTheme::themeChanged, box, applyTheme);
 }
 
+void updateSpinGeometry(QAbstractSpinBox& box, QLineEdit& editor, const QStyleOptionSpinBox& option)
+{
+    editor.setGeometry(box.style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, &box));
+    box.updateGeometry();
+    box.update();
+}
+
+QSize spinSizeHint(int baseWidth, FluentSize size)
+{
+    const int height = T::controlHeight(size);
+    return QSize(qMax(T::minimumFieldWidth() + height, baseWidth), height);
+}
+
 } // namespace
 
 FluentSpinBox::FluentSpinBox(QWidget* parent) : QSpinBox(parent), control_(new FluentControl(this))
@@ -133,16 +146,13 @@ void FluentSpinBox::setControlSize(FluentSize size)
     setFont(controlFont(size_));
     QStyleOptionSpinBox option;
     initStyleOption(&option);
-    lineEdit()->setGeometry(style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this));
-    updateGeometry();
-    update();
+    updateSpinGeometry(*this, *lineEdit(), option);
     emit controlSizeChanged(size);
 }
 
 QSize FluentSpinBox::sizeHint() const
 {
-    const int height = T::controlHeight(size_);
-    return QSize(qMax(T::minimumFieldWidth() + height, QSpinBox::sizeHint().width()), height);
+    return spinSizeHint(QSpinBox::sizeHint().width(), size_);
 }
 
 QSize FluentSpinBox::minimumSizeHint() const { return sizeHint(); }
@@ -170,16 +180,13 @@ void FluentDoubleSpinBox::setControlSize(FluentSize size)
     setFont(controlFont(size_));
     QStyleOptionSpinBox option;
     initStyleOption(&option);
-    lineEdit()->setGeometry(style()->subControlRect(QStyle::CC_SpinBox, &option, QStyle::SC_SpinBoxEditField, this));
-    updateGeometry();
-    update();
+    updateSpinGeometry(*this, *lineEdit(), option);
     emit controlSizeChanged(size);
 }
 
 QSize FluentDoubleSpinBox::sizeHint() const
 {
-    const int height = T::controlHeight(size_);
-    return QSize(qMax(T::minimumFieldWidth() + height, QDoubleSpinBox::sizeHint().width()), height);
+    return spinSizeHint(QDoubleSpinBox::sizeHint().width(), size_);
 }
 
 QSize FluentDoubleSpinBox::minimumSizeHint() const { return sizeHint(); }

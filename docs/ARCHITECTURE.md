@@ -48,3 +48,17 @@ See the [OrbitTrace host guide](orbittrace.md).
 `vizkit::fluent` provides a shared token, painting, popup and motion foundation
 for Qt Widgets. The Gallery uses the library's NavigationView and creates
 examples through a component registry. [Fluent architecture and host APIs](fluent.md)
+
+## Adding a component
+
+A new Fluent control belongs under `widgets/fluent`. Add its public header
+and source to the [Fluent target](../widgets/fluent/CMakeLists.txt) and register
+its Gallery example in [GalleryPages.cpp](../widgets/fluent/examples/GalleryPages.cpp).
+Controls and charts can share the existing theme tokens and painting helpers.
+
+For a widget with its own data model and host API, follow the topology and
+OrbitTrace layout. Keep public headers in `include/vizkit/<name>/` and
+implementation in `src/`, define the library with `vizkit_add_widget`, and add
+its name to the component list in [widgets/CMakeLists.txt](../widgets/CMakeLists.txt).
+CMake exposes a `vizkit::<name>` target and discovers the component's
+`examples/`, `tests/` and `benchmarks/` directories when enabled.

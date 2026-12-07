@@ -1,4 +1,5 @@
 #include <vizkit/topology/NetworkSnapshot.h>
+#include "NetworkPacketView.h"
 #include <QSet>
 #include <cmath>
 #include <utility>
@@ -24,47 +25,36 @@ const DeviceInfo& deviceInfo(std::int32_t kindCode) {
 }
 
 namespace {
-template<size_t N>
-QByteArray bytes(const char (&field)[N]) {
-    const auto* end=static_cast<const char*>(std::memchr(field,0,N));
-    return QByteArray(field,end?int(end-field):int(N));
-}
-
-QString nodeId(const RawNode& node) {
-    if(node.id) return QStringLiteral("id:%1").arg(node.id);
-    const auto name=bytes(node.deviceName);
-    return name.isEmpty()?QString():QStringLiteral("name:")+QString::fromLatin1(name.toHex());
-}
-
-QString portId(const RawInterface& iface) {
-    return QString::fromLatin1(bytes(iface.label).toHex()+':'+bytes(iface.address).toHex());
-}
-
 bool online(const RawNode& node,double time) {
     const auto joined=node.joinTime, left=node.leaveTime;
     return std::isfinite(joined)&&std::isfinite(left)&&joined>=0&&left>=0&&
         joined<=time&&(left==0||time<left);
 }
-
-quint32 activityHash(const QString& key) {
-    quint32 hash=2166136261u;
-    for(const auto c:key) hash=(hash^c.unicode())*16777619u;
-    return hash;
-}
 }
 
 Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
+    return parseNetwork(data,version,time,{});
+}
+
+Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time,NetworkLinkLoads loads) {
+    return detail::parseNetworkView({detail::packetBytes(data.name),detail::packetBytes(data.type),data.nodes,data.links,
+                                    qBound(0,data.nodeCount,MaxNodes),qBound(0,data.linkCount,MaxLinks),
+                                    data.hubIndex},version,time,deviceInfo,loads);
+}
+
+Network detail::parseNetworkView(const NetworkPacketView& data,quint64 version,double time,DeviceLookup lookup,
+                                 NetworkLinkLoads loads) {
     Network result;
     result.receivedAt=std::chrono::steady_clock::now();
     result.version=version;
     result.simulatedTime=std::isfinite(time)&&time>=0?time:0;
-    result.networkName=QString::fromUtf8(bytes(data.name));
-    result.declaredName=QString::fromUtf8(bytes(data.type)).trimmed();
+    result.networkName=QString::fromUtf8(data.name);
+    result.declaredName=QString::fromUtf8(data.type).trimmed();
     result.declaredType=classifyTopology(result.declaredName);
     QHash<QString,int> nodeIndex;
     QVector<QHash<QString,int>> portIndexes;
     auto& graph=result.graph;
-    const int nodeCount=qBound(0,data.nodeCount,MaxNodes);
+    const int nodeCount=data.nodeCount;
     QVector<QString> nodeIds(nodeCount);
     QVector<QVector<QString>> interfaceIds(nodeCount);
     for(int i=0;i<nodeCount;++i) {
@@ -76,9 +66,9 @@ Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
         if(index<0) {
             Node node;
             node.id=key;
-            node.title=QString::fromUtf8(bytes(raw.deviceName));
+            node.title=QString::fromUtf8(packetBytes(raw.deviceName));
             if(node.title.isEmpty()) node.title=key;
-            const auto& kind=deviceInfo(raw.kindCode);
+            const auto& kind=lookup(raw.kindCode);
             node.kind=QString::fromLatin1(kind.icon);
             node.labels.insert(QStringLiteral("kind"),QString::fromLatin1(kind.english));
             node.labels.insert(QStringLiteral("kindChinese"),QString::fromUtf8(kind.chinese));
@@ -104,8 +94,8 @@ Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
             }
             Port port;
             port.id=id;
-            port.label=QString::fromUtf8(bytes(iface.label));
-            port.labels.insert(QStringLiteral("address"),QString::fromUtf8(bytes(iface.address)));
+            port.label=QString::fromUtf8(packetBytes(iface.label));
+            port.labels.insert(QStringLiteral("address"),QString::fromUtf8(packetBytes(iface.address)));
             port.status=status;
             ports.insert(id,node.ports.size());
             node.ports.append(port);
@@ -113,16 +103,12 @@ Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
     }
     using Type=NetworkTopologyType;
     const auto hub=nodeIds.value(data.hubIndex);
-    const int linkCount=qBound(0,data.linkCount,MaxLinks);
+    const int linkCount=data.linkCount;
 
     QHash<QPair<QString,QString>,int> edgeIndexes;
     QSet<QPair<QString,QString>> pairKeys;
     const auto addLink=[&](const QString& from,const QString& to,const QString& sourcePort,const QString& destPort) {
         const auto route=qMakePair(from,to);
-        // Length prefix keeps every node and interface pair unambiguous.
-        const auto endpointKey=[](const QString& node,const QString& port) {
-            return QString::number(node.size())+':'+node+port;
-        };
         const auto pair=qMakePair(endpointKey(from,sourcePort),endpointKey(to,destPort));
         if(pairKeys.contains(pair)) return;
         pairKeys.insert(pair);
@@ -140,8 +126,6 @@ Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
         auto& activity=result.linkActivity[index];
         activity.pairs.append({sourcePort,destPort});
         ++activity.multiplicity;
-        const int load=20+int((activityHash(pair.first+'>'+pair.second)+version*17)%76);
-        activity.loadPercent=qMax(activity.loadPercent,load);
     };
     const auto resolve=[&](const RawEndpoint& raw,Endpoint& endpoint,Status& status) {
         endpoint.nodeId=nodeIds.value(raw.nodeIndex);
@@ -166,6 +150,8 @@ Network parseNetwork(const RawNetworkPacket& data,quint64 version,double time) {
         addLink(from.nodeId,to.nodeId,from.portId,to.portId);
         auto& activity=result.linkActivity[edgeIndexes.value(qMakePair(from.nodeId,to.nodeId))];
         activity.online|=fromStatus==Status::Online&&toStatus==Status::Online;
+        const int load=loads.values&&i<loads.count?loads.values[i]:-1;
+        if(load>=0&&load<=100) activity.loadPercent=qMax(activity.loadPercent,load);
     }
     const NetworkShape shape(graph);
     result.inferredType=shape.infer();
@@ -250,12 +236,20 @@ void NetworkReceiver::setPeriod(int periodMs) {
 }
 
 void NetworkReceiver::onReceive(const RawNetworkPacket& data) {
-    auto section=parseNetwork(data,++latest_.version,time_());
+    onReceiveWithLinkLoads(data,{});
+}
+
+void NetworkReceiver::onReceiveWithLinkLoads(const RawNetworkPacket& data,NetworkLinkLoads loads) {
+    publishSection(detail::packetBytes(data.name),parseNetwork(data,latest_.version+1,time_(),loads));
+}
+
+void NetworkReceiver::publishSection(const QByteArray& name,Network section) {
     const auto timeout=std::chrono::milliseconds(qint64(periodMs_.load(std::memory_order_relaxed))*stalePeriods_);
     section.expiresAt=section.receivedAt+timeout;
+    latest_.version=section.version;
     latest_.simulatedTime=section.simulatedTime;
     const auto now=section.receivedAt;
-    latest_.networks.insert(bytes(data.name),std::make_shared<const Network>(std::move(section)));
+    latest_.networks.insert(name,std::make_shared<const Network>(std::move(section)));
     for(auto it=latest_.networks.begin();it!=latest_.networks.end();) {
         if(now>=it.value()->expiresAt) it=latest_.networks.erase(it);
         else ++it;

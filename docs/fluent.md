@@ -404,14 +404,17 @@ and OS timer scheduling affect the actual throughput.
 
 Enable `VIZKIT_COMPONENT_FLUENT`, `VIZKIT_BUILD_EXAMPLES`, and
 `VIZKIT_BUILD_TESTS`. The Gallery executable is under `bin` in the build
-directory. Use the Qt 5.12 MSVC x64 kit in `PATH` for a development launch.
+directory. From the repository root, use the same `QT_ROOT` as the
+[Windows build](../README.md#build-and-test).
 The optional `deploy-fluent` target places the Release executable and its
 Qt DLLs and Windows platform plugin under the build's `fluent-gallery`
 directory by default. The destination is `VIZKIT_FLUENT_DEPLOY_DIR`.
 
 ```powershell
-ctest --test-dir build-fluent --output-on-failure
-.\build-fluent\bin\VizKitFluentGallery.exe --smoke .\build-fluent\gallery-capture
+$env:Path = "$env:QT_ROOT\bin;$env:Path"
+$env:QT_PLUGIN_PATH = "$env:QT_ROOT\plugins"
+cmake -E chdir build ctest --output-on-failure -R "^fluent_"
+.\build\bin\VizKitFluentGallery.exe --smoke .\build\gallery-capture
 ```
 
 The smoke run captures the launcher window, full Home content, 59 component
@@ -420,6 +423,7 @@ dimensions and device pixel ratios in `motion-check.txt`. Set
 `QT_SCALE_FACTOR` to `1`, `1.5`, or `2` to repeat at a specific scale.
 Both executables accept `--auto-exit <milliseconds>`. Set
 `QT_QPA_PLATFORM=offscreen` for a headless timed launch.
+[Gallery clips and capture options](fluent-gallery.md)
 
 The `fluent_control_tokens` CTest checks library source for literal colors and
 direct pixel sizes in common geometry and font calls. Token definitions and the

@@ -23,6 +23,11 @@ name replaces that network's snapshot. The 2,048-node UI stress fixture
 parses several valid packets and assembles their parsed nodes and links
 into one tree for layout and interaction checks.
 
+A source with measured link loads can call
+`sink->onReceiveWithLinkLoads(*packet, {values, count})`. The borrowed array
+follows packet link order and uses values from 0 to 100. Use -1 or omit
+trailing entries for unknown values. Keep the array valid until the call returns.
+
 For a host that already has its own snapshot lifecycle, <vizkit/topology/DisplayGraph.h>
 also exposes adapt(source, mapper). The mapper returns a DisplayGraph with
 stable node and edge IDs and optional endpoint port IDs. The helper validates

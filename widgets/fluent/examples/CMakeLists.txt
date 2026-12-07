@@ -1,4 +1,17 @@
-add_executable(VizKitFluentGallery WIN32 main.cpp GalleryWindow.cpp GalleryPages.cpp CollectionPages.cpp DesktopPages.cpp ChartPages.cpp)
+add_executable(VizKitFluentGallery WIN32
+    main.cpp
+    GalleryWindow.cpp
+    GalleryPages.cpp
+    CollectionPages.cpp
+    DesktopPages.cpp
+    ChartPages.cpp
+    FluentTimelinePage.cpp
+    FluentPropertyGridPage.cpp
+    FluentDockManagerPage.cpp
+    FluentUnitInputsPage.cpp
+    FluentLogConsolePage.cpp
+    FluentWindowChromePage.cpp
+)
 target_link_libraries(VizKitFluentGallery PRIVATE vizkit::fluent)
 add_executable(VizKitFluentQuickStart WIN32 QuickStart.cpp)
 target_link_libraries(VizKitFluentQuickStart PRIVATE vizkit::fluent)
@@ -7,17 +20,6 @@ if(MSVC)
     target_compile_options(VizKitFluentGallery PRIVATE /utf-8 /W4)
     target_compile_options(VizKitFluentQuickStart PRIVATE /utf-8 /W4)
 endif()
-
-target_sources(VizKitFluentGallery PRIVATE FluentTimelinePage.cpp)
-
-target_sources(VizKitFluentGallery PRIVATE FluentPropertyGridPage.cpp)
-
-target_sources(VizKitFluentGallery PRIVATE FluentDockManagerPage.cpp)
-target_sources(VizKitFluentGallery PRIVATE FluentUnitInputsPage.cpp)
-
-target_sources(VizKitFluentGallery PRIVATE FluentLogConsolePage.cpp)
-
-target_sources(VizKitFluentGallery PRIVATE FluentWindowChromePage.cpp)
 
 if(WIN32)
     set(VIZKIT_FLUENT_DEPLOY_DIR "${CMAKE_BINARY_DIR}/fluent-gallery" CACHE PATH

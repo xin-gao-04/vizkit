@@ -58,8 +58,15 @@ public:
     int paints = 0;
     qint64 lastPaintNs = 0;
     int dataUpdates = 0;
+    mutable int dataChecks = 0;
 
 protected:
+    bool hasPlotData() const override
+    {
+        ++dataChecks;
+        return FluentLineChart::hasPlotData();
+    }
+
     void chartDataChanged() override
     {
         ++dataUpdates;
@@ -229,6 +236,7 @@ private slots:
     void timeTicks();
     void ringBuffer();
     void modelOrdering();
+    void modelRefresh();
     void modelAdapter();
     void modelAdapterCellRanges();
     void nearestAndDecimation();
@@ -361,6 +369,38 @@ void ChartTests::modelOrdering()
     QCOMPARE(sizes.size(), 2);
     QCOMPARE(sizes.at(0), qreal(12));
     QCOMPARE(sizes.at(1), qreal(25));
+}
+
+void ChartTests::modelRefresh()
+{
+    FluentChartModel model;
+    TestLine line;
+    line.setModel(&model);
+    line.dataChecks = line.dataUpdates = 0;
+
+    QSignalSpy seriesChanges(&model, &FluentChartModel::seriesChanged);
+    QSignalSpy pointChanges(&model, &FluentChartModel::pointsChanged);
+    QSignalSpy dataChanges(&model, &FluentChartModel::dataChanged);
+    model.setSeries({{QStringLiteral("Trace"), {{1, 3}, {2, 5}}, -1, true}});
+    QCOMPARE(line.dataUpdates, 1);
+    QCOMPARE(line.dataChecks, 1);
+    QCOMPARE(seriesChanges.size(), 1);
+    QCOMPARE(pointChanges.size(), 1);
+    QCOMPARE(dataChanges.size(), 1);
+
+    model.setPoints(0, {{1, 4}, {2, 8}});
+    QCOMPARE(line.dataUpdates, 2);
+    QCOMPARE(line.dataChecks, 2);
+    QCOMPARE(seriesChanges.size(), 1);
+    QCOMPARE(pointChanges.size(), 2);
+    QCOMPARE(dataChanges.size(), 2);
+
+    model.setSeriesVisible(0, false);
+    QCOMPARE(line.dataUpdates, 3);
+    QCOMPARE(line.dataChecks, 3);
+    QCOMPARE(seriesChanges.size(), 2);
+    QCOMPARE(pointChanges.size(), 2);
+    QCOMPARE(dataChanges.size(), 2);
 }
 
 void ChartTests::modelAdapter()

@@ -431,19 +431,20 @@ void TrajectoryCanvas::refitVisibleTracks()
         const Point firstPoint{first.x(), first.y(), first.z()};
         if (m_latestVisibleTrack < 0)
             m_visibleBounds = {firstPoint, firstPoint};
-        for (size_t block = 0; block < it->samples.blocks.size(); ++block) {
-            if (block != 0 || it->samples.firstOffset == 0) {
-                m_visibleBounds.include(it->samples.blocks[block].bounds);
-                m_visibleMaxSpeed = std::max(m_visibleMaxSpeed, it->samples.blocks[block].maxSpeed);
+        const auto& samples = it->samples;
+        for (size_t index = 0; index < samples.blockCount(); ++index) {
+            const auto block = samples.block(index);
+            if (!block.includesExpiredSamples) {
+                m_visibleBounds.include(block.bounds);
+                m_visibleMaxSpeed = std::max(m_visibleMaxSpeed, block.maxSpeed);
                 continue;
             }
             // The leading block may still bound expired points. Fit only its retained suffix.
-            const size_t end = std::min(it->samples.size(), size_t(sampleBlockSize - it->samples.firstOffset));
-            for (size_t i = 0; i < end; ++i) {
-                const auto& p = it->samples[i].position;
+            for (size_t i = block.first; i < block.end; ++i) {
+                const auto& p = samples[i].position;
                 const Point v{p.x(), p.y(), p.z()};
                 m_visibleBounds.include({v, v});
-                m_visibleMaxSpeed = std::max(m_visibleMaxSpeed, it->samples.speedAt(i));
+                m_visibleMaxSpeed = std::max(m_visibleMaxSpeed, samples.speedAt(i));
             }
         }
         if (it->samples.back().time > latest) {
@@ -737,17 +738,16 @@ bool TrajectoryCanvas::selectSampleAt(const QPointF& position)
             continue;
         const auto& samples = it->samples;
         QPointF previous;
-        size_t first = 0;
-        for (size_t block = 0; block < it->samples.blocks.size(); ++block) {
-            const size_t end = std::min(samples.size(), (block + 1) * sampleBlockSize - it->samples.firstOffset);
-            QRectF box = projectedBounds(it->samples.blocks[block].bounds);
-            if (first != 0) {
+        for (size_t index = 0; index < samples.blockCount(); ++index) {
+            const auto block = samples.block(index);
+            QRectF box = projectedBounds(block.bounds);
+            if (block.first != 0) {
                 // The segment from the preceding block may cross the pick radius.
                 box.setCoords(std::min(box.left(), previous.x()), std::min(box.top(), previous.y()),
                               std::max(box.right(), previous.x()), std::max(box.bottom(), previous.y()));
             }
             if (box.adjusted(-sampleHitRadius, -sampleHitRadius, sampleHitRadius, sampleHitRadius).contains(position)) {
-                for (size_t i = first; i < end; ++i) {
+                for (size_t i = block.first; i < block.end; ++i) {
                     const QPointF pt = project(normalized(samples[i].position));
                     const double d = distanceSquared(position - pt);
                     if (d <= bestPoint) {
@@ -766,9 +766,8 @@ bool TrajectoryCanvas::selectSampleAt(const QPointF& position)
                     previous = pt;
                 }
             } else {
-                previous = project(normalized(samples[end - 1].position));
+                previous = project(normalized(samples[block.end - 1].position));
             }
-            first = end;
         }
     }
     if (m_selectedSample < 0) {
@@ -1097,25 +1096,25 @@ const QPolygonF& TrajectoryCanvas::labScreenPath(Track& track)
         track.pathSpeeds.removeLast();
     }
     const double minDistance = m_spacing * m_spacing;
+    const auto& samples = track.samples;
     size_t i = track.processed;
-    while (i < track.samples.size()) {
-        const size_t block = (i + track.samples.firstOffset) / sampleBlockSize;
-        const size_t end = std::min(track.samples.size(), (block + 1) * sampleBlockSize - track.samples.firstOffset);
-        if (m_spacing > 0 && !path.isEmpty() && end - i >= 10) {
+    while (i < samples.size()) {
+        const auto block = samples.block(samples.blockIndex(i));
+        if (m_spacing > 0 && !path.isEmpty() && block.end - i >= 10) {
             // If the whole projected block lies inside the last vertex's radius, skip it at once.
-            const QRectF rect = projectedBounds(track.samples.blocks[block].bounds);
+            const QRectF rect = projectedBounds(block.bounds);
             const double dx = std::max(std::abs(rect.left() - path.last().x()), std::abs(rect.right() - path.last().x()));
             const double dy = std::max(std::abs(rect.top() - path.last().y()), std::abs(rect.bottom() - path.last().y()));
             if (dx * dx + dy * dy < minDistance) {
-                i = end;
+                i = block.end;
                 continue;
             }
         }
-        for (; i < end; ++i) {
-            const QPointF point = project(normalized(track.samples[i].position));
+        for (; i < block.end; ++i) {
+            const QPointF point = project(normalized(samples[i].position));
             if (path.isEmpty() || distanceSquared(point - path.last()) >= minDistance) {
                 path.append(point);
-                track.pathSpeeds.append(track.samples.speedAt(i));
+                track.pathSpeeds.append(samples.speedAt(i));
             }
         }
     }

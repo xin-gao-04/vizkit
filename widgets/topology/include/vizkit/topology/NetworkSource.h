@@ -7,11 +7,21 @@
 
 namespace vizkit { namespace topology {
 
+// Optional observations in RawNetworkPacket::links order. Use -1 for unknown.
+struct NetworkLinkLoads {
+    const int* values=nullptr;
+    int count=0;
+};
+
 class INetworkSink {
 public:
     virtual ~INetworkSink() = default;
     // The publisher owns the message and keeps it valid for this call.
     virtual void onReceive(const RawNetworkPacket&) = 0;
+    // The observations are borrowed for the same synchronous call as the packet.
+    virtual void onReceiveWithLinkLoads(const RawNetworkPacket& packet,NetworkLinkLoads) {
+        onReceive(packet);
+    }
 };
 
 class INetworkSource {

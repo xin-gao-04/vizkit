@@ -15,7 +15,7 @@ struct InterfacePair {
 struct LinkActivity {
     QVector<InterfacePair> pairs;
     int multiplicity=0;
-    int loadPercent=0;
+    int loadPercent=-1; // -1 for unknown; otherwise 0-100
     bool online=false;
 };
 
@@ -38,6 +38,7 @@ struct Network {
 };
 
 Network parseNetwork(const RawNetworkPacket&, quint64 version, double time);
+Network parseNetwork(const RawNetworkPacket&, quint64 version, double time, NetworkLinkLoads);
 
 struct NetworkSnapshot {
     quint64 version=0;
@@ -71,9 +72,11 @@ public:
     explicit NetworkReceiver(std::function<double()> time,int periodMs=500,int stalePeriods=5);
     void setPeriod(int periodMs);
     void onReceive(const RawNetworkPacket&) override;
+    void onReceiveWithLinkLoads(const RawNetworkPacket&,NetworkLinkLoads) override;
     SnapshotBuffer& buffer() { return buffer_; }
 
 private:
+    void publishSection(const QByteArray& name,Network section);
     std::function<double()> time_;
     SnapshotBuffer buffer_;
     NetworkSnapshot latest_;

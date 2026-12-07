@@ -44,6 +44,9 @@ protected:
     void notifyPointsChanged(int firstSeries, int lastSeries, bool structureChanged = false);
 
 private:
+    friend class FluentChartBase;
+    Q_SIGNAL void chartChanged(int firstSeries, int lastSeries, bool legendChanged);
+
     QVector<FluentChartSeries> series_;
     quint64 pointsRevision_ = 0;
 };

@@ -1,5 +1,6 @@
 #pragma once
 #include <vizkit/topology/NetworkSnapshot.h>
+#include <array>
 #include <cstdio>
 #include <utility>
 
@@ -9,6 +10,7 @@ namespace vizkit { namespace topology {
 // each packet that refers to it, then join the parsed sections by stable ID.
 inline Network stressTree(int count) {
     auto packet=std::make_unique<RawNetworkPacket>();
+    std::array<int,MaxLinks> loads;
     std::strcpy(packet->name,"Office Scale Test");
     std::strcpy(packet->type,"tree");
     Network section;
@@ -38,10 +40,11 @@ inline Network stressTree(int count) {
             if(packet->nodeCount+required>MaxNodes) break;
             const int from=addNode(parent);
             const int to=addNode(child);
+            loads[packet->linkCount]=20+child%76;
             packet->links[packet->linkCount++]={{from,-1},{to,-1}};
         }
 
-        auto parsed=parseNetwork(*packet,1,1);
+        auto parsed=parseNetwork(*packet,1,1,{loads.data(),packet->linkCount});
         if(section.graph.nodes.isEmpty()) {
             section=std::move(parsed);
             section.graph.nodes.reserve(qMax(0,count));

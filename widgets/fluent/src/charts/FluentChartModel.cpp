@@ -1,5 +1,6 @@
 #include <vizkit/fluent/FluentChartModel.h>
 
+#include <QPointer>
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -62,10 +63,17 @@ void FluentChartModel::setSeries(QVector<FluentChartSeries> series)
 void FluentChartModel::notifyPointsChanged(int firstSeries, int lastSeries, bool structureChanged)
 {
     ++pointsRevision_;
+    const QPointer<FluentChartModel> alive(this);
     if (structureChanged)
         emit seriesChanged();
+    if (!alive)
+        return;
+    emit chartChanged(firstSeries, lastSeries, structureChanged);
+    if (!alive)
+        return;
     emit pointsChanged(firstSeries, lastSeries);
-    emit dataChanged();
+    if (alive)
+        emit dataChanged();
 }
 
 void FluentChartModel::setPoints(int index, QVector<QPointF> points)
@@ -88,7 +96,10 @@ void FluentChartModel::setSeriesVisible(int index, bool visible)
     if (index < 0 || index >= series_.size() || series_.at(index).visible == visible)
         return;
     series_[index].visible = visible;
+    const QPointer<FluentChartModel> alive(this);
     emit seriesChanged();
+    if (alive)
+        emit chartChanged(index, index, true);
 }
 
 }} // namespace vizkit::fluent

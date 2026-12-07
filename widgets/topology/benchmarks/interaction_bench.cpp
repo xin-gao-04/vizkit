@@ -1,7 +1,7 @@
 #include <vizkit/topology/EffectLayer.h>
 #include <vizkit/topology/NetworkSnapshot.h>
 #include <vizkit/topology/TopologyWidget.h>
-#include "../src/SmokeFixtures.h"
+#include "../tests/SmokeFixtures.h"
 #include "../../../tests/BenchmarkSamples.h"
 #include "../../../tools/OffscreenPlatform.h"
 #include <QApplication>

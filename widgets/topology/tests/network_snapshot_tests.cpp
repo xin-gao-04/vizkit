@@ -2,7 +2,7 @@
 #undef NDEBUG
 #endif
 #include <vizkit/topology/NetworkSnapshot.h>
-#include "../src/SmokeFixtures.h"
+#include "SmokeFixtures.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -59,6 +59,19 @@ static void parseTest() {
     assert(snapshot.linkActivity[0].pairs[0].sourcePortId==nodes[1].ports[0].id);
     assert(snapshot.linkActivity[0].pairs[1].sourcePortId==nodes[1].ports[1].id);
     assert(snapshot.graph.edges[1].id=="id:1>id:2"&&snapshot.graph.edges[2].second.nodeId==nodes[2].id);
+    for(const auto& item:nodes) assert(item.loadPercent==-1);
+    for(const auto& activity:snapshot.linkActivity) assert(activity.loadPercent==-1);
+
+    const int loads[]={24,67,0,101,82};
+    NetworkReceiver receiver([]{return 2.;});
+    receiver.onReceiveWithLinkLoads(*data,{loads,5});
+    const auto measuredSnapshot=receiver.buffer().acquire();
+    assert(measuredSnapshot&&measuredSnapshot->networks.size()==1);
+    const auto observed=measuredSnapshot->networks.constBegin().value();
+    assert(observed->linkActivity[0].multiplicity==2&&observed->linkActivity[0].loadPercent==82);
+    assert(observed->linkActivity[1].loadPercent==0&&observed->linkActivity[2].loadPercent==-1);
+    assert(observed->graph.nodes[0].loadPercent==82&&observed->graph.nodes[1].loadPercent==82&&
+           observed->graph.nodes[2].loadPercent==-1);
     std::strcpy(data->type,u8"\u661f\u578b");
     const auto later=parseNetwork(*data,13,4);
     assert(later.hubId=="id:1"&&later.graph.nodes[1].status==Status::Offline&&later.graph.nodes[2].status==Status::Online);

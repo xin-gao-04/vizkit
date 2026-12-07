@@ -92,17 +92,30 @@ private:
         Bounds bounds;
     };
     struct SampleHistory {
-        std::deque<SampleBlock> blocks;
-        size_t firstOffset = 0;
-        size_t count = 0;
+        struct BlockView {
+            size_t first;
+            size_t end;
+            const Bounds& bounds;
+            double maxSpeed;
+            bool includesExpiredSamples;
+        };
+
         size_t size() const { return count; }
         bool empty() const { return count == 0; }
         const MotionSample& operator[](size_t i) const;
         const MotionSample& front() const { return (*this)[0]; }
         const MotionSample& back() const { return (*this)[count - 1]; }
         double speedAt(size_t i) const;
+        size_t blockCount() const { return blocks.size(); }
+        size_t blockIndex(size_t sampleIndex) const { return (firstOffset + sampleIndex) / sampleBlockSize; }
+        BlockView block(size_t index) const;
         void append(const MotionSample& sample, const Bounds& bounds, double speed);
         size_t discardBefore(double cutoff);
+
+    private:
+        std::deque<SampleBlock> blocks;
+        size_t firstOffset = 0;
+        size_t count = 0;
     };
     enum class TrackState { Live, Idle, Finished };
     struct Track {

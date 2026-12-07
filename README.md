@@ -17,29 +17,11 @@ All demo data is generated locally and fictional. New widgets follow the [compon
 <table>
 <tr>
 <td><img src="docs/assets/fluent-tour-home.gif" width="420" alt="Gallery Home, category navigation, and search"><br><strong>Home and search</strong> · Browse a category and open a search result.</td>
-<td><img src="docs/assets/fluent-tour-collections.gif" width="420" alt="DataGrid row selection and TreeView branch expansion"><br><strong>Collections</strong> · Select a row and expand a branch.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/fluent-tour-inputs.gif" width="420" alt="TextInput, ComboBox dropdown, and AutoComplete filtering"><br><strong>Inputs</strong> · Open a dropdown and type to filter suggestions.</td>
-<td><img src="docs/assets/fluent-tour-dialogs.gif" width="420" alt="Gallery flyout, InfoBar messages, and CommandBar"><br><strong>Feedback and commands</strong> · Flyout, InfoBar, and CommandBar.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/fluent-tour-charts-line.gif" width="420" alt="Line chart zoom and streaming Realtime Trend chart"><br><strong>Line and Realtime Trend</strong> · Zoom into readings and watch live samples.</td>
 <td><img src="docs/assets/fluent-tour-charts-more.gif" width="420" alt="Area, bar, scatter, pie, donut, and sparkline examples"><br><strong>More charts</strong> · Area, bar, scatter, pie and donut, and sparkline.</td>
 </tr>
-<tr>
-<td><img src="docs/assets/fluent-tour-theme.gif" width="420" alt="Gallery Home changes from light to dark with violet and teal accents"><br><strong>Theme and accent</strong> · Switch to dark and cycle accent colors on Home.</td>
-<td><img src="docs/assets/fluent-tour-log-console.gif" width="420" alt="FluentLogConsole streams logs, filters by level, and jumps between matches"><br><strong>FluentLogConsole</strong> · Stream logs, filter levels, and jump between matches.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/fluent-tour-unit-inputs.gif" width="420" alt="Unit selector, range handles, and a property editor with units"><br><strong>Unit inputs</strong> · Switch units, move range handles, and edit a property.</td>
-<td><img src="docs/assets/fluent-tour-window-chrome.gif" width="420" alt="Fluent title and status bars show search feedback and sync progress"><br><strong>Window chrome</strong> · Search from the title bar and switch progress modes.</td>
-</tr>
-<tr>
-<td><img src="docs/assets/fluent-tour-timeline.gif" width="420" alt="FluentPlaybackClock advances and scrubs the FluentTimeline playhead"><br><strong>FluentTimeline</strong> · Play, scrub, and pause with FluentPlaybackClock.</td>
-<td><img src="docs/assets/fluent-tour-dock.gif" width="420" alt="A FluentDockManager panel floats, docks, and joins the document tabs"><br><strong>FluentDockManager</strong> · Float, dock, and tab a work panel.</td>
-</tr>
 </table>
+
+[Full Fluent Gallery tour](docs/fluent-gallery.md)
 
 ## Network topology
 
@@ -81,23 +63,19 @@ flowchart TB
         T --> M["Motion: validation, speed, thinning"]
         M --> V["3D view, legend, readouts"]
     end
+    subgraph fluent["vizkit::fluent"]
+        F["Theme tokens, painting and motion"] --> C["Controls and 2D charts"]
+        C --> G["Gallery component catalog"]
+    end
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for more.
+See the [architecture and component extension guide](docs/ARCHITECTURE.md).
 
 ## Fluent Gallery
 
-`VizKitFluentGallery` opens the component catalog with collapsible navigation.
-Press Ctrl+F to search and Enter to open the first match. The Settings entry
-controls reduced motion.
-Run `VizKitFluentGallery.exe --smoke <directory>` to capture the pages and
-interactive surfaces offscreen in both themes, or run
-`VizKitFluentGallery.exe --demo-tour <directory>` to capture the window tour
-offscreen as numbered PNG frames at 12 fps. Add `--tour-clip <name>` to record one clip
-(`home`, `collections`, `inputs`, `dialogs`, `charts-line`, `charts-more`, `theme`,
-`log-console`, `unit-inputs`, `window-chrome`, `timeline`, or `dock`).
-The QuickStart executable shows a small host window with a text input and a live theme toggle.
-[Light preview](docs/assets/fluent-gallery-light.png) · [Dark preview](docs/assets/fluent-gallery-dark.png)
+`VizKitFluentGallery` opens the searchable component catalog.
+`VizKitFluentQuickStart` shows a compact host example.
+[Gallery clips, keyboard shortcuts and capture commands](docs/fluent-gallery.md)
 
 ## Build and test
 
@@ -108,7 +86,10 @@ set QT_ROOT=<path to your Qt 5.12 msvc x64 kit>
 Build-and-Test.cmd
 ```
 
-The script finds the MSVC environment, configures a Release build in `build\` and runs CTest. The tests include offscreen runs of the enabled demos. Add `--bench` to run the topology effects and OrbitTrace history benchmarks. Demo executables are under `build\bin`.
+The script finds the MSVC environment, configures a Release build in `build\`
+and runs CTest. The tests include offscreen runs of the enabled demos. Add
+`--bench` to run the enabled components' performance benchmarks, including
+Fluent charts and the data grid. Demo executables are under `build\bin`.
 
 The Topology and OrbitTrace demos can write animation frames without a visible window:
 

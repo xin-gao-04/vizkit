@@ -1,5 +1,7 @@
 #include <vizkit/topology/NetworkSource.h>
+#include "NetworkPacketView.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <memory>
@@ -51,6 +53,18 @@ void fill(RawNode& node,const DemoDevice& device,int index,unsigned subnet,unsig
     }
     if(index==7) node.joinTime=float(((step-1)/8)*8+2);
 }
+
+int simulatedLinkLoad(const RawNetworkPacket& packet,const RawLink& link,quint64 frameVersion) {
+    const auto key=[&packet](const RawEndpoint& endpoint) {
+        const auto& node=packet.nodes[endpoint.nodeIndex];
+        const auto port=endpoint.interfaceIndex<0?QString():detail::portId(node.interfaces[endpoint.interfaceIndex]);
+        return detail::endpointKey(detail::nodeId(node),port);
+    };
+    quint32 hash=2166136261u;
+    const auto endpoints=key(link.source)+'>'+key(link.destination);
+    for(const auto c:endpoints) hash=(hash^c.unicode())*16777619u;
+    return 20+int((hash+frameVersion*17)%76);
+}
 }
 
 SimulatedNetworkSource::SimulatedNetworkSource(int periodMs,unsigned seed)
@@ -85,11 +99,13 @@ void SimulatedNetworkSource::setPeriod(int periodMs) {
 
 void SimulatedNetworkSource::publishFrame(INetworkSink& sink,unsigned step,unsigned seed) {
     auto data=std::make_unique<RawNetworkPacket>();
+    std::array<int,MaxLinks> loads;
     std::mt19937 random(seed);
     const unsigned phase=(step?step-1:0)%8;
     step=step?step:1;
     const int deviceCount=int(sizeof devices/sizeof *devices);
-    for(int network=0;network<int(sizeof networks/sizeof *networks);++network) {
+    constexpr int networkCount=int(sizeof networks/sizeof *networks);
+    for(int network=0;network<networkCount;++network) {
         const auto& spec=networks[network];
         const unsigned subnet=1+random()%253;
         const int members=spec.members;
@@ -140,7 +156,9 @@ void SimulatedNetworkSource::publishFrame(INetworkSink& sink,unsigned step,unsig
             link(0,1); link(1,3); link(3,0); link(3,4); link(1,2);
             if(phase%2) link(4,2);
         }
-        sink.onReceive(*data);
+        const auto frameVersion=(quint64(step)-1)*networkCount+network+1;
+        for(int i=0;i<data->linkCount;++i) loads[i]=simulatedLinkLoad(*data,data->links[i],frameVersion);
+        sink.onReceiveWithLinkLoads(*data,{loads.data(),data->linkCount});
     }
 }
 

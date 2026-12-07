@@ -1,5 +1,5 @@
 #include <vizkit/topology/TopologyWidget.h>
-#include "DemoAccess.h"
+#include "DemoCommands.h"
 #include "OffscreenPlatform.h"
 
 #include <QApplication>
@@ -47,10 +47,10 @@ int main(int argc,char** argv) {
     window.resize(capture?QSize(1200,740):QSize(1180,730));
     window.show();
     if(smoke||capture) QApplication::processEvents();
-    if(capture) return detail::DemoAccess::captureFrames(window,args[2],count,fps,captureTime)?0:1;
+    if(capture) return demo::captureFrames(window,args[2],count,fps,captureTime)?0:1;
     if(smoke) {
         const auto dir=args.size()==3?args[2]:qEnvironmentVariable("TOPOLOGY_PREVIEW_DIR","build/previews");
-        return detail::DemoAccess::smoke(window,dir)?0:1;
+        return demo::smoke(window,publisher,dir)?0:1;
     }
     window.start();
     return app.exec();

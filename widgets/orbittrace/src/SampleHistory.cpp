@@ -24,6 +24,14 @@ double TrajectoryCanvas::SampleHistory::speedAt(size_t i) const
     return blocks[offset / sampleBlockSize].speeds[offset % sampleBlockSize];
 }
 
+TrajectoryCanvas::SampleHistory::BlockView TrajectoryCanvas::SampleHistory::block(size_t index) const
+{
+    const size_t first = index == 0 ? 0 : index * sampleBlockSize - firstOffset;
+    const size_t end = std::min(count, (index + 1) * sampleBlockSize - firstOffset);
+    const auto& stored = blocks[index];
+    return {first, end, stored.bounds, stored.maxSpeed, index == 0 && firstOffset != 0};
+}
+
 void TrajectoryCanvas::SampleHistory::append(const MotionSample& sample, const Bounds& bounds, double speed)
 {
     const size_t slot = (firstOffset + count) % sampleBlockSize;

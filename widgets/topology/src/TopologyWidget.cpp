@@ -5,8 +5,6 @@
 #include <vizkit/topology/EffectLayer.h>
 #include <vizkit/topology/Layout.h>
 #include <vizkit/topology/LinkGeometry.h>
-#include <cstdio>
-#include "SmokeFixtures.h"
 #include <QtWidgets>
 #include <cmath>
 #include <functional>
@@ -207,12 +205,14 @@ public:
 } // namespace
 
 class TopologyWidget::View final : public QWidget {
+    friend struct detail::DemoAccess;
+
     struct Cable {
         DirectedPath* item=nullptr;
         NodeItem* a=nullptr;
         NodeItem* b=nullptr;
         quint64 effectId=0;
-        int pairs=0,load=0;
+        int pairs=0,load=-1;
         bool forward=false,reverse=false,forwardOnline=false,reverseOnline=false;
     };
     struct Panel {
@@ -383,7 +383,7 @@ class TopologyWidget::View final : public QWidget {
         }
 
         struct Directions {
-            int pairs=0,load=0;
+            int pairs=0,load=-1;
             bool forward=false,reverse=false,forwardOnline=false,reverseOnline=false;
         };
         QHash<QPair<QString,QString>,Directions> routes;
@@ -669,301 +669,8 @@ public:
         source.start(&receiver);
         renderTimer.start();
     }
-    bool smoke(const QString& dir);
-    bool captureFrames(const QString& dir,int count,int fps,double& simulatedTime);
+    std::shared_ptr<const NetworkSnapshot> renderedSnapshot() const {return shown;}
 };
-
-namespace {
-void waitForFrames(int ms) {
-    QEventLoop loop;
-    QTimer::singleShot(ms,&loop,&QEventLoop::quit);
-    loop.exec();
-}
-int pulsePixels(const QImage& source) {
-    const auto image=source.convertToFormat(QImage::Format_RGB32);
-    int total=0;
-    for(int y=0;y<image.height();++y) {
-        const auto* row=reinterpret_cast<const QRgb*>(image.constScanLine(y));
-        for(int x=0;x<image.width();++x) if(row[x]==qRgb(0,108,229)) ++total;
-    }
-    return total;
-}
-int differentPixels(const QImage& a,const QImage& b) {
-    if(a.isNull()||a.size()!=b.size()) return 0;
-    int count=0;
-    for(int y=0;y<a.height();++y)
-        for(int x=0;x<a.width();++x) if(a.pixel(x,y)!=b.pixel(x,y)) ++count;
-    return count;
-}
-}
-
-bool TopologyWidget::View::smoke(const QString& dir) {
-    if(!QDir().mkpath(dir)) return false;
-    QFile proof(QDir(dir).filePath("motion-check.txt"));
-    if(!proof.open(QIODevice::WriteOnly|QIODevice::Truncate|QIODevice::Text)) return false;
-    QTextStream report(&proof);
-#define CHECK(x) do { if(!(x)) { report<<"FAIL at line "<<__LINE__<<": "<<#x<<endl; return false; } } while(false)
-    const auto image=[&]{return canvas->viewport()->grab().toImage();};
-    const auto save=[&](const QImage& picture,const QString& file) {
-        return !picture.isNull()&&picture.save(QDir(dir).filePath(file),"PNG");
-    };
-    const auto waitVersion=[&](quint64 version) {
-        QElapsedTimer timeout;
-        timeout.start();
-        while((!shown||shown->version<version)&&timeout.elapsed()<3000) waitForFrames(5);
-        return shown&&shown->version>=version;
-    };
-
-    periodPicker->setCurrentIndex(periodPicker->findData(500));
-    start();
-    CHECK(waitVersion(7)&&shown->version==7&&shown->networks.size()==7);
-    const QByteArray star="Campus Core";
-    networkPicker->setCurrentIndex(networkPicker->findData(star));
-    CHECK(panels.size()==1&&panels.contains(star));
-    auto& panel=panels[star];
-    const auto first=image();
-    const auto before=panel.nodes;
-    QHash<QString,QPointF> original;
-    for(auto it=before.cbegin();it!=before.cend();++it) original.insert(it.key(),it.value()->pos());
-    const auto paired=qMakePair(QString("id:1"),QString("id:2"));
-    const auto retained=panel.cables.value(paired).item;
-    const int firstCables=panel.cables.size();
-    QElapsedTimer receiveDeadline;
-    receiveDeadline.start();
-    while(receiver.buffer().counters().version<14&&receiveDeadline.elapsed()<2000) waitForFrames(5);
-    const auto publishTick=ticks;
-    CHECK(waitVersion(14)&&shown->version==14&&ticks-publishTick<=2);
-    source.stop();
-    CHECK(panel.nodes.size()==before.size()+1&&panel.cables.size()==firstCables+1);
-    CHECK(panel.nodes.value("id:3")->health==Health::Offline&&panel.nodes.value("id:8")->health==Health::Online);
-    CHECK(panel.cables.value(paired).item==retained&&panel.cables.value(paired).pairs==4);
-    CHECK(retained->forward&&retained->reverse&&vizkit::topology::arrowheads(retained->path(),true,true).size()==2);
-    CHECK(!panel.cables.value(qMakePair(QString("id:1"),QString("id:5"))).forward);
-    CHECK(panel.cables.value(qMakePair(QString("id:1"),QString("id:3"))).item->offline);
-    for(auto it=before.cbegin();it!=before.cend();++it)
-        CHECK(panel.nodes.value(it.key())==it.value()&&it.value()->pos()==original.value(it.key()));
-    const int changed=differentPixels(first,image());
-    CHECK(changed>100);
-    report<<"Packet graph updates: PASS | versions 7 -> 14 | "<<before.size()<<" -> "<<panel.nodes.size()
-          <<" nodes | "<<firstCables<<" -> "<<panel.cables.size()<<" cables | "<<changed
-          <<" changed pixels | "<<before.size()<<" positions preserved | "<<ticks-publishTick<<" render ticks after receive\n";
-
-    const auto firstT=playheadMs;
-    const auto movingA=image();
-    waitForFrames(234);
-    const auto movingB=image();
-    CHECK(playheadMs>firstT&&differentPixels(movingA,movingB)>20&&pulsePixels(movingA)>10&&pulsePixels(movingB)>10);
-    CHECK(save(movingA,"motion-live-a.png")&&save(movingB,"motion-live-b.png"));
-    // Use a fixed flow phase for exact pixel comparisons against different backgrounds.
-    playheadMs=768;
-    play->click();
-    const auto frozen=playheadMs;
-    const auto still=image();
-    waitForFrames(110);
-    CHECK(paused&&playheadMs==frozen&&image()==still);
-    report<<"Motion and pause: PASS | "<<firstT<<" -> "<<frozen<<" ms | "
-          <<pulsePixels(movingA)<<" / "<<pulsePixels(movingB)<<" blue pixels\n";
-
-    showGlow->setChecked(false);
-    const auto noGlow=image();
-    showGlow->setChecked(true);
-    const auto withGlow=image();
-    CHECK(withGlow!=noGlow&&pulsePixels(withGlow)==pulsePixels(noGlow));
-    panel.nodes.value("id:2")->setSelected(true);
-    CHECK(selection->text().contains(QString("Load %1%").arg(panel.nodes.value("id:2")->liveLoad)));
-    scene.clearSelection();
-    panel.nodes.value("id:3")->setSelected(true);
-    CHECK(selection->text().contains("Offline")&&selection->text().contains("Load n/a"));
-    scene.clearSelection();
-    CHECK(save(noGlow,"load-halo-off.png")&&save(withGlow,"load-halo-on.png"));
-    report<<"Halo, load readout and offline suppression: PASS | "<<differentPixels(noGlow,withGlow)<<" glow pixels\n";
-
-    showHeat->setChecked(false);
-    const auto noHeat=image();
-    showHeat->setChecked(true);
-    const auto withHeat=image();
-    const auto heatPixels=differentPixels(noHeat,withHeat);
-    CHECK(heatPixels>100&&pulsePixels(noHeat)==pulsePixels(withHeat)&&playheadMs==frozen);
-    showFlow->setChecked(false);
-    const auto noFlow=image();
-    CHECK(pulsePixels(noFlow)==0&&differentPixels(noFlow,withHeat)>0);
-    showHeat->setChecked(false);
-    CHECK(differentPixels(noFlow,image())>100);
-    showFlow->setChecked(true);
-    CHECK(image()==noHeat);
-    showHeat->setChecked(true);
-    CHECK(image()==withHeat&&showGlow->isChecked());
-    CHECK(save(withHeat,"heat-map-on.png")&&save(noHeat,"heat-map-off.png")&&save(still,"heat-map-paused.png"));
-    report<<"Paused heat, glow and flow toggles: PASS | "<<heatPixels<<" heat pixels at "<<frozen<<" ms\n";
-
-    const auto drag=[&](NodeItem* node,QPoint delta,bool shots) {
-        canvas->resetTransform();
-        canvas->centerOn(node);
-        auto* target=canvas->viewport();
-        const auto from=canvas->mapFromScene(node->pos());
-        const auto to=from+delta;
-        const auto origin=canvas->mapFromScene(QPointF());
-        if(!target->rect().contains(from)||!target->rect().contains(to)||canvas->itemAt(from)!=node) return false;
-        const auto key=networkPicker->currentData().toByteArray();
-        const auto panel=panels.find(key);
-        if(panel==panels.end()||panel->incident.value(node).isEmpty()) return false;
-        const auto route=panel->incident.value(node).first();
-        const auto oldPath=panel->cables.value(route).item->path();
-        const auto old=node->pos();
-        const auto before=shots?image():QImage();
-        const auto mouse=[&](QEvent::Type type,QPoint at,Qt::MouseButton button,Qt::MouseButtons buttons) {
-            QMouseEvent event(type,QPointF(at),QPointF(target->mapToGlobal(at)),button,buttons,Qt::NoModifier);
-            QApplication::sendEvent(target,&event);
-        };
-        mouse(QEvent::MouseButtonPress,from,Qt::LeftButton,Qt::LeftButton);
-        mouse(QEvent::MouseMove,to,Qt::NoButton,Qt::LeftButton);
-        mouse(QEvent::MouseButtonRelease,to,Qt::LeftButton,Qt::NoButton);
-        if(QLineF(old,node->pos()).length()<10||panel->cables.value(route).item->path()==oldPath||
-            !scene.selectedItems().contains(node)||!selection->text().contains(healthName(node->health))) return false;
-        if(!shots) return true;
-        const auto after=image();
-        return canvas->mapFromScene(QPointF())==origin&&canvas->transform().m11()==1&&
-            differentPixels(before,after)>100&&save(before,"heat-map-drag-before.png")&&save(after,"heat-map-drag-after.png");
-    };
-
-    // Capture before the drag so every topology shot uses the same untouched frame.
-    const char* suffixes[]={"star","mesh","ring","bus","tree","p2p","custom"};
-    const auto shotDir=qEnvironmentVariable("TOPOLOGY_TYPE_PREVIEW_DIR",dir);
-    CHECK(QDir().mkpath(shotDir));
-    QVector<QImage> decoded;
-    for(int i=0;i<networkPicker->count();++i) {
-        networkPicker->setCurrentIndex(i);
-        canvas->fit();
-        const auto key=networkPicker->currentData().toByteArray();
-        const QString name=i==0?QString("all"):QString(suffixes[int(shown->networks.value(key)->layoutType)]);
-        CHECK(i==0?panels.size()==7:panels.size()==1);
-        if(i>0) {
-            CHECK(scene.sceneRect().contains(panels.value(key).frame->rect()));
-            const auto geometry=panels.value(key).frame->rect();
-            CHECK(canvas->viewport()->rect().contains(canvas->mapFromScene(geometry).boundingRect()));
-        }
-        const auto path=QDir(shotDir).filePath("topo-"+name+".png");
-        CHECK(grab().save(path,"PNG"));
-        QImage png(path);
-        CHECK(!png.isNull());
-        for(const auto& prior:decoded) CHECK(png!=prior);
-        decoded.append(png);
-    }
-    CHECK(decoded.size()==8);
-    report<<"Topology PNGs: PASS | 8 decoded | 28 distinct pairs | seed 42 | combined version 14\n";
-
-    networkPicker->setCurrentIndex(networkPicker->findData(star));
-    CHECK(drag(panels[star].nodes.value("id:4"),QPoint(-8,-95),true));
-    CHECK(drag(panels[star].nodes.value("id:3"),QPoint(28,19),false));
-    CHECK(paused&&playheadMs==frozen);
-    report<<"Paused drag and edge updates: PASS | 2 devices | fixed zoom and pan on heat capture\n";
-
-    const auto live=shown;
-    for(int count:{128,512,2048}) {
-        QElapsedTimer timer;
-        timer.start();
-        auto snapshot=std::make_shared<NetworkSnapshot>();
-        auto section=std::make_shared<vizkit::topology::Network>(vizkit::topology::stressTree(count));
-        snapshot->version=section->version=quint64(count);
-        const auto scaleKey=QByteArray::number(count);
-        snapshot->networks.insert(scaleKey,section);
-        applySnapshot(snapshot);
-        networkPicker->setCurrentIndex(1);
-        canvas->fit();
-        const auto& current=panels[scaleKey];
-        CHECK(current.nodes.size()==count&&current.cables.size()==count-1&&scene.items().size()==2*count+1);
-        QSet<QPair<int,int>> centers;
-        QSet<int> statuses;
-        for(auto* node:current.nodes) {
-            const auto point=qMakePair(qRound(node->pos().x()),qRound(node->pos().y()));
-            CHECK(!centers.contains(point)&&scene.sceneRect().contains(node->sceneBoundingRect()));
-            centers.insert(point);
-            statuses.insert(int(node->health));
-        }
-        CHECK(statuses.size()==4);
-        const auto fit=canvas->transform().m11();
-        const auto mid=canvas->viewport()->rect().center();
-        QWheelEvent wheel(QPointF(mid),QPointF(canvas->viewport()->mapToGlobal(mid)),QPoint(),QPoint(0,120),
-                         Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
-        QApplication::sendEvent(canvas->viewport(),&wheel);
-        CHECK(canvas->transform().m11()>fit);
-        canvas->fit();
-        const auto prefix=QString("stress-%1").arg(count);
-        CHECK(counts->width()>=QFontMetrics(counts->font()).horizontalAdvance(counts->text()));
-        CHECK(save(grab().toImage(),prefix+".png"));
-        const auto renderMs=timer.elapsed();
-        CHECK(drag(current.nodes.value(QString("id:%1").arg(count/2+4)),QPoint(28,19),false));
-        CHECK(save(grab().toImage(),prefix+"-detail.png"));
-        report<<"Stress: PASS | "<<count<<" nodes / "<<count-1<<" links | "<<statuses.size()
-              <<" states | fit scale "<<fit<<" | load + capture "<<renderMs<<" ms | wheel and drag\n";
-    }
-    applySnapshot(live);
-    networkPicker->setCurrentIndex(networkPicker->findData(star));
-    struct Rates { double render,receive; quint64 ticks,messages; };
-    const auto measure=[&](int period) {
-        periodPicker->setCurrentIndex(periodPicker->findData(period));
-        source.start(&receiver);
-        waitForFrames(120);
-        const auto startTicks=ticks;
-        const auto startMessages=receiver.buffer().counters().received;
-        QElapsedTimer window;
-        window.start();
-        waitForFrames(1550);
-        const double seconds=window.elapsed()*.001;
-        const auto frames=ticks-startTicks;
-        const auto messages=receiver.buffer().counters().received-startMessages;
-        source.stop();
-        return Rates{frames/seconds,messages/seconds,frames,messages};
-    };
-    setPaused(false);
-    const auto fast=measure(20),slow=measure(1000);
-    const double target=1000./renderTimer.interval();
-    CHECK(std::abs(fast.render-target)<=target*.25&&std::abs(slow.render-target)<=target*.25&&
-          std::abs(fast.render-slow.render)<=slow.render*.25&&fast.receive>=210&&slow.receive>=3&&slow.receive<=14);
-    report<<"Render timer independence: PASS | 20 ms: "<<fast.render<<" ticks/s ("<<fast.ticks<<"), "
-          <<fast.receive<<" msg/s ("<<fast.messages<<") | 1000 ms: "<<slow.render<<" ticks/s ("<<slow.ticks
-          <<"), "<<slow.receive<<" msg/s ("<<slow.messages<<") | render "<<renderTimer.interval()<<" ms\n";
-    showFlow->setChecked(false);
-    waitForFrames(400);
-    const auto idlePaints=canvas->paintCount(), idleTicks=ticks;
-    waitForFrames(650);
-    CHECK(ticks>idleTicks&&canvas->paintCount()==idlePaints&&renderRate==0.);
-    report<<"Paint rate: PASS | idle viewport reported 0 fps while render ticks continued\n";
-    report<<"UI smoke passed (7 network views and 3 stress layouts).\n";
-#undef CHECK
-    return true;
-}
-
-bool TopologyWidget::View::captureFrames(const QString& path,int count,int fps,double& simulatedTime) {
-    const QDir dir(path);
-    if(!QDir().mkpath(dir.absolutePath())) return false;
-    const int simulationStepMs=500;
-    showHeat->setChecked(true);
-    showFlow->setChecked(true);
-    showGlow->setChecked(true);
-    networkPicker->setCurrentIndex(0);
-
-    unsigned lastPublishedStep=0;
-    for(int i=0;i<count;++i) {
-        playheadMs=qint64(i)*1000/fps;
-        const unsigned step=unsigned(playheadMs/simulationStepMs)+1;
-        if(step!=lastPublishedStep) {
-            simulatedTime=step;
-            SimulatedNetworkSource::publishFrame(receiver,step,42);
-            auto snapshot=receiver.buffer().acquire();
-            if(!snapshot||snapshot->networks.size()!=7) return false;
-            applySnapshot(std::move(snapshot));
-            lastPublishedStep=step;
-        }
-        readout->setText(QString("Snapshot v%1     Sim time %2     Capture %3 ms")
-            .arg(shown->version).arg(step).arg(playheadMs));
-        layout()->invalidate();
-        layout()->activate();
-        const auto filename=QString("frame_%1.png").arg(qint64(i)+1,4,10,QChar('0'));
-        if(!grab().save(dir.filePath(filename),"PNG")) return false;
-    }
-    return true;
-}
 
 TopologyWidget::TopologyWidget(INetworkSource& source, std::function<double()> networkTime,
                                int renderMs, int publisherMs, int stalePeriods,
@@ -984,15 +691,63 @@ void TopologyWidget::start()
     view_->start();
 }
 
-bool detail::DemoAccess::smoke(TopologyWidget& widget, const QString& dir)
+std::shared_ptr<const NetworkSnapshot> detail::DemoAccess::renderedSnapshot(const TopologyWidget& widget)
 {
-    return widget.view_->smoke(dir);
+    return widget.view_->renderedSnapshot();
 }
 
-bool detail::DemoAccess::captureFrames(TopologyWidget& widget, const QString& dir, int count,
-                                       int fps, double& simulatedTime)
+detail::DemoAccess::Controls detail::DemoAccess::controls(TopologyWidget& widget)
 {
-    return widget.view_->captureFrames(dir, count, fps, simulatedTime);
+    auto& view=*widget.view_;
+    return {&view,view.canvas,view.networkPicker,view.periodPicker,view.showGlow,view.showHeat,view.showFlow,
+            view.play,view.counts,view.readout,view.selection};
+}
+
+detail::DemoAccess::FrameState detail::DemoAccess::frameState(const TopologyWidget& widget)
+{
+    const auto& view=*widget.view_;
+    return {view.playheadMs,view.ticks,view.canvas->paintCount(),view.renderRate,view.renderTimer.interval(),
+            view.panels.size(),view.paused};
+}
+
+detail::DemoAccess::PanelItems detail::DemoAccess::panelItems(const TopologyWidget& widget,const QByteArray& key)
+{
+    const auto& panels=widget.view_->panels;
+    const auto panel=panels.constFind(key);
+    if(panel==panels.cend()) return {};
+    PanelItems result;
+    result.bounds=panel->frame->rect();
+    result.nodes.reserve(panel->nodes.size());
+    for(auto it=panel->nodes.cbegin();it!=panel->nodes.cend();++it) {
+        auto* node=it.value();
+        result.nodes.insert(it.key(),{node,healthName(node->health),node->liveLoad});
+    }
+    result.cables.reserve(panel->cables.size());
+    for(auto it=panel->cables.cbegin();it!=panel->cables.cend();++it) {
+        const auto& cable=it.value();
+        result.cables.insert(it.key(),{cable.item,cable.pairs,cable.forward,cable.reverse,cable.item->offline});
+    }
+    return result;
+}
+
+void detail::DemoAccess::fit(TopologyWidget& widget)
+{
+    widget.view_->canvas->fit();
+}
+
+void detail::DemoAccess::setFrameTime(TopologyWidget& widget,qint64 timeMs)
+{
+    widget.view_->playheadMs=timeMs;
+}
+
+NetworkReceiver& detail::DemoAccess::receiver(TopologyWidget& widget)
+{
+    return widget.view_->receiver;
+}
+
+void detail::DemoAccess::showSnapshot(TopologyWidget& widget,std::shared_ptr<const NetworkSnapshot> snapshot)
+{
+    widget.view_->applySnapshot(std::move(snapshot));
 }
 
 }} // namespace vizkit::topology

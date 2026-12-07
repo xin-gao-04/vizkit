@@ -310,9 +310,10 @@ void FluentChartBase::setModel(FluentChartModel* model)
         disconnect(model_, nullptr, this, nullptr);
     model_ = model;
     if (model_) {
-        connect(model_, &FluentChartModel::seriesChanged, this, &FluentChartBase::syncLegend);
-        connect(model_, &FluentChartModel::pointsChanged, this, [this](int first, int last) {
-            if (first < 0 || needsPointUpdate(first, last))
+        connect(model_, &FluentChartModel::chartChanged, this, [this](int first, int last, bool legendChanged) {
+            if (legendChanged)
+                syncLegend();
+            else if (first < 0 || needsPointUpdate(first, last))
                 syncContent();
         });
         connect(model_, &QObject::destroyed, this, &FluentChartBase::syncLegend);
@@ -408,7 +409,7 @@ void FluentChartBase::syncLegend()
     layoutChart();
     if (legendPopup_ && legendPopup_->isVisible())
         legendPopup_->sync(legend_);
-    syncContent();
+    chartDataChanged();
 }
 
 void FluentChartBase::openLegendPopup()

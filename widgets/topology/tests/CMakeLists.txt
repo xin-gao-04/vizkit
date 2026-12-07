@@ -12,7 +12,6 @@ endfunction()
 add_topology_test(topology_model model_tests.cpp)
 add_topology_test(network_snapshot network_snapshot_tests.cpp)
 add_topology_test(layout layout_tests.cpp)
-target_include_directories(vizkit_test_layout PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 add_topology_test(effects_pixels effects_tests.cpp)
 add_topology_test(effects_layer layer_tests.cpp)
 

@@ -24,8 +24,10 @@ for each directed route, topology classification and warnings, and its
 version and expiration. Identical directed interface pairs count once.
 Different interface pairs between the same two nodes raise multiplicity.
 The renderer combines opposite routes on one cable while preserving both
-arrowheads and their independent active states. Load is a reproducible
-synthetic value based on the route, interface pair, and packet version.
+arrowheads and their independent active states. A route uses the highest
+valid load reported for its interface pairs. An online node uses the
+highest measured load of its active routes. Missing measurements appear
+as `Load n/a`. The demo source supplies reproducible synthetic measurements.
 
 A NetworkSnapshot holds the aggregate version, observation time, and a map
 of shared immutable Network sections keyed by the original name bytes.
