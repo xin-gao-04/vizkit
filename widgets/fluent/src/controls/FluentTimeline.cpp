@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QtMath>
@@ -33,6 +34,14 @@ using Range = FluentTimeline::Range;
 using Marker = FluentTimeline::Marker;
 
 constexpr std::array<double, 7> speeds{{0.25, 0.5, 1, 2, 4, 8, 16}};
+
+QStringList speedLabels()
+{
+    QStringList options;
+    for (double speed : speeds)
+        options.append(QStringLiteral("%1x").arg(speed));
+    return options;
+}
 
 int space(S size) { return T::space(size); }
 
@@ -117,10 +126,7 @@ FluentTimeline::FluentTimeline(QWidget* parent)
     forward->setIconName(FluentIcons::name(FluentIcons::Id::ChevronRight));
     auto* end = button(tr("End"), tr("Jump to end"));
 
-    QStringList options;
-    for (double speed : speeds)
-        options.append(QStringLiteral("%1x").arg(speed));
-    speeds_->setItems(options);
+    speeds_->setItems(speedLabels());
     speeds_->setAccessibleName(tr("Playback speed"));
     speeds_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     setSpeed(1);
@@ -164,14 +170,32 @@ QVector<double> FluentTimeline::supportedSpeeds()
 
 double FluentTimeline::speed() const
 {
-    return speeds.at(speeds_->currentIndex());
+    const int index = speeds_->currentIndex();
+    const int presetCount = static_cast<int>(speeds.size());
+    if (index == presetCount)
+        return customSpeed_;
+    return index >= 0 && index < presetCount ? speeds.at(index) : 1.0;
 }
 
 void FluentTimeline::setSpeed(double value)
 {
+    if (!std::isfinite(value) || value <= 0)
+        return;
     const auto it = std::find(speeds.begin(), speeds.end(), value);
-    if (it != speeds.end())
+    if (it != speeds.end()) {
         speeds_->setCurrentIndex(static_cast<int>(it - speeds.begin()));
+        return;
+    }
+
+    const QPointer<FluentTimeline> guard(this);
+    if (value != customSpeed_) {
+        customSpeed_ = value;
+        auto options = speedLabels();
+        options.append(QString::number(value, 'g', QLocale::FloatingPointShortest) + QLatin1Char('x'));
+        speeds_->setItems(options);
+    }
+    if (guard && customSpeed_ == value)
+        speeds_->setCurrentIndex(static_cast<int>(speeds.size()));
 }
 
 void FluentTimeline::setRange(qint64 first, qint64 last)
@@ -194,12 +218,18 @@ void FluentTimeline::setCurrentTime(qint64 time)
     if (next == currentTime_)
         return;
     currentTime_ = next;
-    timeLabel_->setText(formatTime(currentTime_));
+    const QPointer<FluentTimeline> guard(this);
+    const auto text = formatTime(next);
+    if (!guard || currentTime_ != next)
+        return;
+    timeLabel_->setText(text);
     update(trackArea_->geometry());
 }
 
 void FluentTimeline::setPlaying(bool playing)
 {
+    if (playing_ == playing)
+        return;
     playing_ = playing;
     play_->setText(playing_ ? tr("Pause") : tr("Play"));
     play_->setAccessibleName(play_->text());

@@ -39,6 +39,8 @@ public:
 
     // Replaces the binding and applies this clock's state to the timeline.
     // Timeline step requests move by 1000 ms. Pass nullptr to unbind.
+    // Bind on the GUI thread with both objects on that thread. Moving the
+    // clock to another thread detaches its timeline.
     void bindTimeline(FluentTimeline* timeline);
 
 signals:
@@ -49,6 +51,7 @@ signals:
     void looped();
 
 protected:
+    bool event(QEvent* event) override;
     virtual qint64 nowNs() const;
 
 private:
@@ -70,6 +73,8 @@ private:
     bool loopEnabled_ = false;
     QPointer<FluentTimeline> timeline_;
     QVector<QMetaObject::Connection> timelineConnections_;
+    quint64 bindingRevision_ = 0;
+    bool threadChanging_ = false;
 };
 
 }} // namespace vizkit::fluent

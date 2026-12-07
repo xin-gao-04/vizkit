@@ -44,6 +44,8 @@ public:
     bool isPlaying() const { return playing_; }
     bool isLoopEnabled() const;
     double speed() const;
+    // The built-in presets. setSpeed() also accepts finite positive values
+    // outside this list and displays the custom value in the selector.
     static QVector<double> supportedSpeeds();
 
     // State setters do not emit transport requests. A host owns the clock and
@@ -120,6 +122,7 @@ private:
     Range visible_ = range_;
     Range loopRange_ = range_;
     qint64 currentTime_ = 0;
+    double customSpeed_ = 0;
     bool playing_ = false;
     TimeFormatter formatter_;
     Drag drag_ = Drag::None;

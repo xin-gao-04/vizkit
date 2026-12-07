@@ -1,6 +1,8 @@
 #include <vizkit/fluent/FluentPlaybackClock.h>
 #include <vizkit/fluent/FluentTimeline.h>
 
+#include <QEvent>
+#include <QThread>
 #include <QTimer>
 #include <cmath>
 #include <utility>
@@ -21,6 +23,19 @@ qint64 FluentPlaybackClock::nowNs() const
     return elapsed_.nsecsElapsed();
 }
 
+bool FluentPlaybackClock::event(QEvent* event)
+{
+    if (event->type() == QEvent::ThreadChange && timeline_) {
+        const QPointer<FluentPlaybackClock> guard(this);
+        threadChanging_ = true;
+        bindTimeline(nullptr);
+        if (!guard)
+            return true;
+        threadChanging_ = false;
+    }
+    return QObject::event(event);
+}
+
 void FluentPlaybackClock::setRange(qint64 start, qint64 end)
 {
     if (start > end)
@@ -30,15 +45,25 @@ void FluentPlaybackClock::setRange(qint64 start, qint64 end)
     if (start == start_ && end == end_)
         return;
 
+    const QPointer<FluentPlaybackClock> guard(this);
+    if (isPlaying())
+        updatePosition(nowNs(), true);
+    if (!guard)
+        return;
+
     const bool fullLoop = loopIn_ == start_ && loopOut_ == end_;
     start_ = start;
     end_ = end;
-    QPointer<FluentPlaybackClock> guard(this);
+    loopIn_ = fullLoop ? start_ : qBound(start_, loopIn_, end_);
+    loopOut_ = fullLoop ? end_ : qBound(start_, loopOut_, end_);
     if (timeline_)
         timeline_->setRange(start_, end_);
     if (!guard)
         return;
-    setLoopRange(fullLoop ? start_ : loopIn_, fullLoop ? end_ : loopOut_);
+    if (timeline_)
+        timeline_->setLoopRange(loopIn_, loopOut_);
+    if (!guard)
+        return;
     if (currentTime_ < start_ || currentTime_ > end_)
         setCurrentTime(currentTime_);
 }
@@ -106,6 +131,12 @@ void FluentPlaybackClock::setSpeed(double speed)
 
 void FluentPlaybackClock::setLoopEnabled(bool enabled)
 {
+    if (loopEnabled_ != enabled && isPlaying()) {
+        const QPointer<FluentPlaybackClock> guard(this);
+        updatePosition(nowNs(), true);
+        if (!guard)
+            return;
+    }
     loopEnabled_ = enabled;
     if (timeline_ && timeline_->isLoopEnabled() != enabled)
         timeline_->setLoopEnabled(enabled);
@@ -115,6 +146,13 @@ void FluentPlaybackClock::setLoopRange(qint64 in, qint64 out)
 {
     if (in > out)
         std::swap(in, out);
+    if (isPlaying() && (loopIn_ != qBound(start_, in, end_) ||
+                        loopOut_ != qBound(start_, out, end_))) {
+        const QPointer<FluentPlaybackClock> guard(this);
+        updatePosition(nowNs(), true);
+        if (!guard)
+            return;
+    }
     loopIn_ = qBound(start_, in, end_);
     loopOut_ = qBound(start_, out, end_);
     if (timeline_)
@@ -138,26 +176,64 @@ void FluentPlaybackClock::setTickInterval(int ms)
 
 void FluentPlaybackClock::bindTimeline(FluentTimeline* timeline)
 {
+    if (QThread::currentThread() != thread() || (timeline && timeline->thread() != thread())) {
+        qWarning("FluentPlaybackClock::bindTimeline requires the clock and timeline on the GUI thread");
+        return;
+    }
+    if (timeline && threadChanging_)
+        return;
     if (timeline_ == timeline)
         return;
+    const auto revision = ++bindingRevision_;
+    const QPointer<FluentPlaybackClock> guard(this);
+    const QPointer<FluentTimeline> target(timeline);
+    const auto previous = timeline_;
     for (const auto& connection : qAsConst(timelineConnections_))
         disconnect(connection);
     timelineConnections_.clear();
-    timeline_ = timeline;
-    if (!timeline)
+    timeline_.clear();
+    if (previous)
+        previous->setPlaying(false);
+    if (!guard || bindingRevision_ != revision || !target || target->thread() != thread())
         return;
 
-    const QPointer<FluentPlaybackClock> guard(this);
+    timeline_ = timeline;
+    const auto resetPlaying = connect(this, &QObject::destroyed, timeline, [target] {
+        if (target)
+            target->setPlaying(false);
+    });
+    timelineConnections_.append(resetPlaying);
+    timelineConnections_.append(connect(timeline, &QObject::destroyed, this, [this, guard, resetPlaying] {
+        // A timeline may own its clock and destroy it with its other children.
+        QObject::disconnect(resetPlaying);
+        if (guard) {
+            timeline_.clear();
+            ++bindingRevision_;
+        }
+    }));
+    const auto bindingIsActive = [&] {
+        return guard && target && bindingRevision_ == revision;
+    };
     timeline->setRange(start_, end_);
-    if (!guard || !timeline_ || timeline_ != timeline)
+    if (!bindingIsActive())
         return;
     timeline->setLoopRange(loopIn_, loopOut_);
+    if (!bindingIsActive())
+        return;
     timeline->setLoopEnabled(loopEnabled_);
+    if (!bindingIsActive())
+        return;
     timeline->setCurrentTime(currentTime_);
+    if (!bindingIsActive())
+        return;
     timeline->setSpeed(speed_);
+    if (!bindingIsActive())
+        return;
     timeline->setPlaying(isPlaying());
+    if (!bindingIsActive())
+        return;
 
-    timelineConnections_ = {
+    timelineConnections_ += QVector<QMetaObject::Connection>{
         connect(timeline, &FluentTimeline::playRequested, this, &FluentPlaybackClock::play),
         connect(timeline, &FluentTimeline::pauseRequested, this, &FluentPlaybackClock::pause),
         connect(timeline, &FluentTimeline::seekRequested, this, &FluentPlaybackClock::setCurrentTime),
@@ -165,9 +241,12 @@ void FluentPlaybackClock::bindTimeline(FluentTimeline* timeline)
         connect(timeline, &FluentTimeline::stepRequested, this, [this](int dir) { step(dir, 1000); }),
         connect(timeline, &FluentTimeline::loopEnabledChanged, this, &FluentPlaybackClock::setLoopEnabled),
         connect(timeline, &FluentTimeline::loopRangeChanged, this, &FluentPlaybackClock::setLoopRange),
-        connect(this, &FluentPlaybackClock::currentTimeChanged, timeline, &FluentTimeline::setCurrentTime),
-        connect(this, &FluentPlaybackClock::playingChanged, timeline, &FluentTimeline::setPlaying),
-        connect(this, &FluentPlaybackClock::speedChanged, timeline, &FluentTimeline::setSpeed)
+        connect(this, &FluentPlaybackClock::currentTimeChanged, timeline,
+                [this, timeline] { timeline->setCurrentTime(currentTime()); }),
+        connect(this, &FluentPlaybackClock::playingChanged, timeline,
+                [this, timeline] { timeline->setPlaying(isPlaying()); }),
+        connect(this, &FluentPlaybackClock::speedChanged, timeline,
+                [this, timeline] { timeline->setSpeed(speed()); })
     };
 }
 
