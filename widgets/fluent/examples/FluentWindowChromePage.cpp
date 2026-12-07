@@ -50,6 +50,7 @@ FluentTitleBar* populateWindow(QWidget* surface)
     caption->setWordWrap(true);
     body->addWidget(caption);
     auto* progressMode = new FluentButton(QStringLiteral("切换进度模式"));
+    progressMode->setObjectName(QStringLiteral("gallery-progress-mode"));
     progressMode->setAppearance(FluentButton::Appearance::Subtle);
     body->addWidget(progressMode, 0, Qt::AlignLeft);
     body->addStretch();

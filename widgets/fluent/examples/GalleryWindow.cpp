@@ -6,6 +6,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
+#include <QDockWidget>
 #include <QEventLoop>
 #include <QFile>
 #include <QGridLayout>
@@ -14,6 +15,7 @@
 #include <QKeyEvent>
 #include <QLinearGradient>
 #include <QMap>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -42,6 +44,21 @@ using Draw = FluentStyleHelper;
 
 QColor color(C token) { return FluentTheme::instance().tokens().color(token); }
 int space(S value) { return T::space(value); }
+
+template<class Widget, class Action>
+auto tourAction(QScrollArea* scroll, bool& ready, Action action, const QString& name = {})
+{
+    return [scroll, &ready, action, name] {
+        auto* widget = scroll->widget()->findChild<Widget*>(name);
+        ready = widget && action(widget);
+    };
+}
+
+void tourKey(QWidget* widget, int key, const QString& text = {})
+{
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+    QApplication::sendEvent(widget, &press);
+}
 
 FluentLabel* label(const QString& text, Text style = Text::Body1,
                    FluentLabel::Tone tone = FluentLabel::Tone::Default)
@@ -647,6 +664,151 @@ bool GalleryWindow::captureTour(const QString& outputDirectory, const QString& c
         at(2, [this] { themeButtons_.at(1)->click(); });
         at(4.25, [this] { accent_->click(); });
         at(6.25, [this] { accent_->click(); });
+    } else if (clip == QStringLiteral("log-console")) {
+        duration = 9;
+        pageAt(0, "log-console");
+        const auto generate = tourAction<FluentButton>(scroll_, ready, [](FluentButton* button) {
+            button->click();
+            return true;
+        }, QStringLiteral("gallery-log-generate"));
+        at(1, tourAction<FluentSpinBox>(scroll_, ready, [](FluentSpinBox* rate) {
+            rate->setValue(10);
+            return true;
+        }));
+        at(1.25, generate);
+        at(3.75, generate);
+        at(4, tourAction<FluentLogConsole>(scroll_, ready, [](FluentLogConsole* console) {
+            using Level = FluentLogConsole::Level;
+            console->setLevelVisible(Level::Trace, false);
+            console->setLevelVisible(Level::Debug, false);
+            console->setLevelVisible(Level::Info, false);
+            return console->matchCount() > 1;
+        }));
+        const auto nextMatch = tourAction<FluentLogConsole>(scroll_, ready, [](FluentLogConsole* console) {
+            const int previous = console->currentMatch();
+            console->nextMatch();
+            return console->currentMatch() != previous;
+        });
+        at(5.5, nextMatch);
+        at(7.25, nextMatch);
+    } else if (clip == QStringLiteral("unit-inputs")) {
+        duration = 9;
+        pageAt(0, "unit-inputs");
+        const auto units = QStringLiteral("gallery-display-unit-length");
+        at(1, tourAction<FluentComboBox>(scroll_, ready, [&popup](FluentComboBox* combo) {
+            combo->showPopup();
+            popup = combo->findChild<FluentPopupSurface*>();
+            return popup && popup->isVisible();
+        }, units));
+        at(2, tourAction<FluentComboBox>(scroll_, ready, [&closePopup](FluentComboBox* combo) {
+            auto* model = combo->model();
+            const auto match = model->match(model->index(0, 0), Qt::DisplayRole,
+                                            QStringLiteral("m"), 1, Qt::MatchExactly);
+            if (match.isEmpty())
+                return false;
+            combo->setCurrentIndex(match.first().row());
+            closePopup();
+            return combo->currentText() == QStringLiteral("m");
+        }, units));
+        for (int step = 1; step <= 4; ++step) {
+            at(3 + step * 0.25, tourAction<FluentRangeSlider>(scroll_, ready, [step](FluentRangeSlider* slider) {
+                slider->setLowerValue(25 + step * 5);
+                return true;
+            }));
+            at(4.25 + step * 0.25, tourAction<FluentRangeSlider>(scroll_, ready, [step](FluentRangeSlider* slider) {
+                slider->setUpperValue(70 + step * 5);
+                return true;
+            }));
+        }
+        const auto propertyEditor = [](FluentPropertyGrid* grid) -> FluentUnitSpinBox* {
+            auto* row = grid->findChild<QWidget*>(QStringLiteral("fluent-property-distance"));
+            return row ? row->findChild<FluentUnitSpinBox*>() : nullptr;
+        };
+        at(6, tourAction<FluentPropertyGrid>(scroll_, ready, [this, propertyEditor](FluentPropertyGrid* grid) {
+            const auto editor = propertyEditor(grid);
+            if (!editor)
+                return false;
+            scroll_->ensureWidgetVisible(grid);
+            editor->setFocus();
+            editor->selectAll();
+            tourKey(editor, 0, QStringLiteral("1850 m"));
+            return true;
+        }));
+        at(7.25, tourAction<FluentPropertyGrid>(scroll_, ready, [propertyEditor](FluentPropertyGrid* grid) {
+            const auto editor = propertyEditor(grid);
+            if (!editor)
+                return false;
+            tourKey(editor, Qt::Key_Return);
+            return grid->value(QStringLiteral("distance")).toDouble() == 1850.0;
+        }));
+    } else if (clip == QStringLiteral("window-chrome")) {
+        duration = 9;
+        pageAt(0, "window-chrome");
+        const auto toggleProgress = tourAction<FluentButton>(scroll_, ready, [](FluentButton* button) {
+            button->click();
+            return true;
+        }, QStringLiteral("gallery-progress-mode"));
+        at(1.5, toggleProgress);
+        at(3.5, toggleProgress);
+        at(5.25, tourAction<FluentTitleBar>(scroll_, ready, [](FluentTitleBar* title) {
+            auto* search = qobject_cast<FluentSearchBox*>(title->centerWidget());
+            if (!search)
+                return false;
+            search->setFocus();
+            search->insert(QStringLiteral("笔记"));
+            tourKey(search, Qt::Key_Return);
+            return true;
+        }));
+        at(7, tourAction<FluentTitleBar>(scroll_, ready, [](FluentTitleBar* title) {
+            title->maximizeButton()->click();
+            return true;
+        }));
+    } else if (clip == QStringLiteral("timeline")) {
+        duration = 9;
+        pageAt(0, "timeline");
+        at(1, tourAction<FluentTimeline>(scroll_, ready, [](FluentTimeline* timeline) {
+            timeline->speedChanged(8);
+            tourKey(timeline, Qt::Key_Space);
+            return timeline->isPlaying();
+        }));
+        const auto scrub = [this, &at, &ready](double seconds, QEvent::Type type, qint64 time) {
+            at(seconds, tourAction<FluentTimeline>(scroll_, ready, [type, time](FluentTimeline* timeline) {
+                const QPointF point(timeline->positionForTime(time), timeline->trackRect().center().y());
+                const auto button = type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton;
+                const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+                QMouseEvent event(type, point, button, buttons, Qt::NoModifier);
+                QApplication::sendEvent(timeline, &event);
+                return event.isAccepted();
+            }));
+        };
+        scrub(4.25, QEvent::MouseButtonPress, 150000);
+        scrub(4.5, QEvent::MouseMove, 172000);
+        scrub(4.75, QEvent::MouseMove, 194000);
+        scrub(5, QEvent::MouseButtonRelease, 194000);
+        at(7.75, tourAction<FluentTimeline>(scroll_, ready, [](FluentTimeline* timeline) {
+            tourKey(timeline, Qt::Key_Space);
+            return !timeline->isPlaying() && timeline->currentTime() > 194000;
+        }));
+    } else if (clip == QStringLiteral("dock")) {
+        duration = 9;
+        pageAt(0, "dock-layout");
+        const auto properties = QStringLiteral("properties");
+        at(1.5, tourAction<FluentDockManager>(scroll_, ready, [&popup, properties](FluentDockManager* host) {
+            if (!host->floatPanel(properties, true))
+                return false;
+            auto* panel = host->panel(properties);
+            panel->resize(270, 150);
+            panel->move(host->mapToGlobal(QPoint(host->width() / 2, 75)));
+            popup = panel;
+            return panel->isFloating() && panel->isVisible();
+        }));
+        at(4, tourAction<FluentDockManager>(scroll_, ready, [&popup, properties](FluentDockManager* host) {
+            popup.clear();
+            return host->movePanel(properties, FluentDockManager::Area::Left);
+        }));
+        at(6.5, tourAction<FluentDockManager>(scroll_, ready, [properties](FluentDockManager* host) {
+            return host->tabify(QStringLiteral("interface"), properties);
+        }));
     } else if (clip.isEmpty()) {
         duration = 36;
         pageAt(3, "data-grid");

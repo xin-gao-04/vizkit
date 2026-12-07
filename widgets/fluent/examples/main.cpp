@@ -11,8 +11,13 @@ int main(int argc, char* argv[])
 {
     for (int i = 1; i < argc; ++i) {
         const QByteArray argument(argv[i]);
-        if (argument == "--smoke" || argument.startsWith("--smoke="))
+        const bool demoTour = argument == "--demo-tour" || argument.startsWith("--demo-tour=");
+        if (argument == "--smoke" || argument.startsWith("--smoke=") || demoTour)
             vizkit::examples::useOffscreenPlatform();
+        if (demoTour) {
+            qputenv("QT_SCALE_FACTOR", "1");
+            qputenv("QT_AUTO_SCREEN_SCALE_FACTOR", "0");
+        }
     }
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
@@ -28,7 +33,8 @@ int main(int argc, char* argv[])
                                   QStringLiteral("directory"));
     const QCommandLineOption clip(QStringLiteral("tour-clip"),
                                   QStringLiteral("Capture a focused --demo-tour clip: home, collections, inputs, dialogs, "
-                                                 "charts-line, charts-more, or theme."),
+                                                 "charts-line, charts-more, theme, log-console, unit-inputs, "
+                                                 "window-chrome, timeline, or dock."),
                                   QStringLiteral("name"));
     const QCommandLineOption exitTime(QStringLiteral("auto-exit"), QStringLiteral("Close after a delay."),
                                       QStringLiteral("milliseconds"));

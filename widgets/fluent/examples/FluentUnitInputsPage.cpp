@@ -37,6 +37,7 @@ void addUnitSample(QGridLayout* rows, int row, int column, const Sample& sample)
     for (const auto& entry : FluentUnitTable::category(category).units)
         symbols.append(entry.symbol);
     auto* combo = new FluentComboBox;
+    combo->setObjectName(QStringLiteral("gallery-display-unit-") + category);
     combo->setControlSize(FluentSize::Small);
     combo->setItems(symbols);
     combo->setCurrentIndex(symbols.indexOf(unit));

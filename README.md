@@ -28,7 +28,16 @@ All demo data is generated locally and fictional. New widgets follow the [compon
 <td><img src="docs/assets/fluent-tour-charts-more.gif" width="420" alt="Area, bar, scatter, pie, donut, and sparkline examples"><br><strong>More charts</strong> · Area, bar, scatter, pie and donut, and sparkline.</td>
 </tr>
 <tr>
-<td colspan="2" align="center"><img src="docs/assets/fluent-tour-theme.gif" width="420" alt="Gallery Home changes from light to dark with violet and teal accents"><br><strong>Theme and accent</strong> · Switch to dark and cycle accent colors on Home.</td>
+<td><img src="docs/assets/fluent-tour-theme.gif" width="420" alt="Gallery Home changes from light to dark with violet and teal accents"><br><strong>Theme and accent</strong> · Switch to dark and cycle accent colors on Home.</td>
+<td><img src="docs/assets/fluent-tour-log-console.gif" width="420" alt="FluentLogConsole streams logs, filters by level, and jumps between matches"><br><strong>FluentLogConsole</strong> · Stream logs, filter levels, and jump between matches.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/fluent-tour-unit-inputs.gif" width="420" alt="Unit selector, range handles, and a property editor with units"><br><strong>Unit inputs</strong> · Switch units, move range handles, and edit a property.</td>
+<td><img src="docs/assets/fluent-tour-window-chrome.gif" width="420" alt="Fluent title and status bars show search feedback and sync progress"><br><strong>Window chrome</strong> · Search from the title bar and switch progress modes.</td>
+</tr>
+<tr>
+<td><img src="docs/assets/fluent-tour-timeline.gif" width="420" alt="FluentPlaybackClock advances and scrubs the FluentTimeline playhead"><br><strong>FluentTimeline</strong> · Play, scrub, and pause with FluentPlaybackClock.</td>
+<td><img src="docs/assets/fluent-tour-dock.gif" width="420" alt="A FluentDockManager panel floats, docks, and joins the document tabs"><br><strong>FluentDockManager</strong> · Float, dock, and tab a work panel.</td>
 </tr>
 </table>
 
@@ -84,10 +93,10 @@ controls reduced motion.
 Run `VizKitFluentGallery.exe --smoke <directory>` to capture the pages and
 interactive surfaces offscreen in both themes, or run
 `VizKitFluentGallery.exe --demo-tour <directory>` to capture the window tour
-as numbered PNG frames at 12 fps. Add `--tour-clip <name>` to record one clip
-(`home`, `collections`, `inputs`, `dialogs`, `charts-line`, `charts-more`, or
-`theme`). The QuickStart executable shows a small
-host window with a text input and a live theme toggle.
+offscreen as numbered PNG frames at 12 fps. Add `--tour-clip <name>` to record one clip
+(`home`, `collections`, `inputs`, `dialogs`, `charts-line`, `charts-more`, `theme`,
+`log-console`, `unit-inputs`, `window-chrome`, `timeline`, or `dock`).
+The QuickStart executable shows a small host window with a text input and a live theme toggle.
 [Light preview](docs/assets/fluent-gallery-light.png) · [Dark preview](docs/assets/fluent-gallery-dark.png)
 
 ## Build and test

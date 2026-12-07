@@ -96,6 +96,7 @@ void logConsole(QVBoxLayout* page)
     auto* demo = new LogDemo;
     auto* controls = new QHBoxLayout;
     auto* generate = new FluentButton(QStringLiteral("开始生成"));
+    generate->setObjectName(QStringLiteral("gallery-log-generate"));
     generate->setAppearance(FluentButton::Appearance::Primary);
     auto* rateLabel = new FluentLabel(QStringLiteral("生成速率（条/秒）"));
     auto* rate = new FluentSpinBox;
