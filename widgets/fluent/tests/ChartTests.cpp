@@ -525,6 +525,20 @@ void ChartTests::areaBands()
     bands = area.areaBands();
     QCOMPARE(bands.size(), 2);
     QCOMPARE(bands.at(1).edge.last(), QPointF(2, -2));
+
+    // Between duplicate positions the scalar path interpolated to the first
+    // value at the next X, but used the last value at the exact position.
+    model.setSeries({
+        {QStringLiteral("Base"), {{0, 4}, {2, 9}, {2, 2}, {4, -2}}},
+        {QStringLiteral("Second"), {{1, 1}, {3, 1}}},
+        {QStringLiteral("Hidden"), {{1.5, 99}}, -1, false}
+    });
+    bands = area.areaBands();
+    QCOMPARE(bands.size(), 3);
+    QCOMPARE(bands.at(0).edge, (QVector<QPointF>{{0, 4}, {1, 6.5}, {2, 2}, {3, 0}}));
+    QCOMPARE(bands.at(1).edge, (QVector<QPointF>{{3, 0}, {4, -2}}));
+    QCOMPARE(bands.at(2).baseline, (QVector<QPointF>{{0, 4}, {1, 6.5}, {2, 2}, {3, 0}, {4, 0}}));
+    QCOMPARE(bands.at(2).edge, (QVector<QPointF>{{0, 4}, {1, 7.5}, {2, 3}, {3, 1}, {4, 0}}));
 }
 
 void ChartTests::categoricalAndScatterWidgets()

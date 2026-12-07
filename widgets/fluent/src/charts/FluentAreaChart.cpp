@@ -1,48 +1,98 @@
 #include <vizkit/fluent/FluentAreaChart.h>
 
 #include <algorithm>
+#include <limits>
+#include <vector>
 
 namespace vizkit { namespace fluent {
 namespace {
 
+double interpolate(const QVector<QPointF>& points, double x, int right)
+{
+    if (right == 0 || x > points.last().x())
+        return 0;
+    const auto left = points.at(right - 1);
+    if (left.x() == x || right == points.size())
+        return left.y();
+    const auto next = points.at(right);
+    return FluentAxis::valueAt({left.y(), next.y()}, FluentAxis::fraction({left.x(), next.x()}, x));
+}
+
 double sampleAt(const QVector<QPointF>& points, double x)
 {
-    if (points.isEmpty() || x < points.first().x() || x > points.last().x())
-        return 0;
     const auto right = std::upper_bound(points.cbegin(), points.cend(), x,
                                         [](double value, QPointF point) { return value < point.x(); });
-    const QPointF left = *(right - 1);
-    if (left.x() == x || right == points.cend())
-        return left.y();
-    return FluentAxis::valueAt({left.y(), right->y()}, FluentAxis::fraction({left.x(), right->x()}, x));
+    return interpolate(points, x, static_cast<int>(right - points.cbegin()));
 }
+
+constexpr double endOfSeries = std::numeric_limits<double>::infinity();
+
+class StackPositions
+{
+public:
+    explicit StackPositions(const QVector<QPointF>& points) : points_(&points) { advance(); }
+
+    double next() const
+    {
+        return end_ == 0 ? endOfSeries : qMin(crossing_, points_->at(end_ - 1).x());
+    }
+
+    void consume(double x)
+    {
+        while (next() == x) {
+            if (crossing_ == x)
+                crossing_ = endOfSeries;
+            else
+                advance();
+        }
+    }
+
+private:
+    void advance()
+    {
+        if (end_ == points_->size()) {
+            end_ = 0;
+            return;
+        }
+        const int start = end_;
+        const double x = points_->at(start).x();
+        while (++end_ < points_->size() && points_->at(end_).x() == x) {}
+        if (start == 0)
+            return;
+
+        // The last duplicate at each X is used to generate zero crossings.
+        const auto previous = points_->at(start - 1);
+        const auto point = points_->at(end_ - 1);
+        if ((previous.y() < 0) != (point.y() < 0) && previous.y() != 0 && point.y() != 0) {
+            const auto ascending = FluentAxis::fraction({qMin(previous.y(), point.y()), qMax(previous.y(), point.y())}, 0);
+            const double fraction = previous.y() < point.y() ? ascending : 1 - ascending;
+            crossing_ = FluentAxis::valueAt({previous.x(), point.x()}, fraction);
+        }
+    }
+
+    const QVector<QPointF>* points_;
+    int end_ = 0;
+    double crossing_ = endOfSeries;
+};
 
 QVector<double> stackPositions(const QVector<FluentChartSeries>& series)
 {
-    QVector<double> positions;
+    std::vector<StackPositions> sources;
     for (const auto& item : series) {
-        if (!item.visible)
-            continue;
-        QPointF previous;
-        bool first = true;
-        for (int j = 0; j < item.points.size(); ++j) {
-            const auto point = item.points.at(j);
-            if (j + 1 < item.points.size() && item.points.at(j + 1).x() == point.x())
-                continue;
-            if (!first && previous.x() < point.x() && (previous.y() < 0) != (point.y() < 0) &&
-                previous.y() != 0 && point.y() != 0) {
-                const auto ascending = FluentAxis::fraction({qMin(previous.y(), point.y()), qMax(previous.y(), point.y())}, 0);
-                const double fraction = previous.y() < point.y() ? ascending : 1 - ascending;
-                positions.append(FluentAxis::valueAt({previous.x(), point.x()}, fraction));
-            }
-            positions.append(point.x());
-            previous = point;
-            first = false;
-        }
+        if (item.visible && !item.points.isEmpty())
+            sources.emplace_back(item.points);
     }
-    std::sort(positions.begin(), positions.end());
-    positions.erase(std::unique(positions.begin(), positions.end()), positions.end());
-    return positions;
+    QVector<double> positions;
+    for (;;) {
+        double next = endOfSeries;
+        for (const auto& source : qAsConst(sources))
+            next = qMin(next, source.next());
+        if (next == endOfSeries)
+            return positions;
+        positions.append(next);
+        for (auto& source : sources)
+            source.consume(next);
+    }
 }
 
 } // namespace
@@ -86,8 +136,12 @@ QVector<FluentLineChart::AreaBand> FluentAreaChart::areaBands() const
             continue;
         QVector<double> values;
         values.reserve(positions.size());
-        for (const double x : positions)
-            values.append(sampleAt(item.points, x));
+        int right = 0;
+        for (const double x : positions) {
+            while (right < item.points.size() && item.points.at(right).x() <= x)
+                ++right;
+            values.append(interpolate(item.points, x, right));
+        }
         for (const bool above : {true, false}) {
             auto& totals = above ? positive : negative;
             const auto signedValue = [above](double value) { return above ? qMax(0.0, value) : qMin(0.0, value); };

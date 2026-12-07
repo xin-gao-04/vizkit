@@ -10,6 +10,7 @@
 #include <QStringList>
 #include <QtMath>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace vizkit { namespace fluent {
@@ -37,6 +38,71 @@ auto upperX(const QVector<QPointF>& points, double x)
 {
     return std::upper_bound(points.cbegin(), points.cend(), x,
                             [](double value, QPointF point) { return value < point.x(); });
+}
+
+QPair<int, int> visibleWithNeighbors(const QVector<QPointF>& points, FluentChartRange range)
+{
+    if (points.isEmpty() || points.last().x() < range.minimum || points.first().x() > range.maximum)
+        return {0, 0};
+    const int first = static_cast<int>(lowerX(points, range.minimum) - points.cbegin());
+    const int last = static_cast<int>(upperX(points, range.maximum) - points.cbegin());
+    return {qMax(0, first - 1), qMin(points.size(), last + 1)};
+}
+
+void addBandColumns(QVector<double>& positions, const QVector<QPointF>& edge,
+                    const QVector<QPointF>& baseline, FluentChartRange range, int columns)
+{
+    const auto visible = visibleWithNeighbors(edge, range);
+    if ((visible.second - visible.first) / 6 <= columns) {
+        for (int i = visible.first; i < visible.second; ++i)
+            positions.append(edge.at(i).x());
+        return;
+    }
+    const auto column = [range, columns](double x) {
+        const double fraction = qBound(0.0, FluentAxis::fraction(range, x), 1.0);
+        return qMin(columns - 1, static_cast<int>(fraction * columns));
+    };
+    for (int start = visible.first; start < visible.second;) {
+        const int key = column(edge.at(start).x());
+        int edgeLow = start, edgeHigh = start, baseLow = start, baseHigh = start;
+        int end = start + 1;
+        for (; end < visible.second && column(edge.at(end).x()) == key; ++end) {
+            if (edge.at(end).y() < edge.at(edgeLow).y()) edgeLow = end;
+            if (edge.at(end).y() > edge.at(edgeHigh).y()) edgeHigh = end;
+            if (baseline.at(end).y() < baseline.at(baseLow).y()) baseLow = end;
+            if (baseline.at(end).y() > baseline.at(baseHigh).y()) baseHigh = end;
+        }
+        for (int i : std::array<int, 6>{{start, edgeLow, edgeHigh, baseLow, baseHigh, end - 1}})
+            positions.append(edge.at(i).x());
+        start = end;
+    }
+}
+
+QPair<QVector<QPointF>, QVector<QPointF>> bandSamples(
+    const QVector<QPointF>& edge, const QVector<QPointF>& baseline,
+    const QVector<double>& sharedX, FluentChartRange range)
+{
+    const auto visible = visibleWithNeighbors(edge, range);
+    QPair<QVector<QPointF>, QVector<QPointF>> result;
+    if (visible.first == visible.second)
+        return result;
+    const auto first = std::lower_bound(sharedX.cbegin(), sharedX.cend(), edge.at(visible.first).x());
+    const auto last = std::upper_bound(first, sharedX.cend(), edge.at(visible.second - 1).x());
+    result.first.reserve(static_cast<int>(last - first));
+    result.second.reserve(result.first.capacity());
+    auto edgePoint = edge.cbegin() + visible.first;
+    const auto edgeEnd = edge.cbegin() + visible.second;
+    for (auto x = first; x != last; ++x) {
+        edgePoint = std::lower_bound(edgePoint, edgeEnd, *x,
+                                    [](QPointF point, double value) { return point.x() < value; });
+        if (edgePoint == edgeEnd)
+            break;
+        if (edgePoint->x() == *x) {
+            result.first.append(*edgePoint);
+            result.second.append(baseline.at(static_cast<int>(edgePoint - edge.cbegin())));
+        }
+    }
+    return result;
 }
 
 } // namespace
@@ -278,11 +344,7 @@ QPainterPath FluentLineChart::seriesPath(const QPolygonF& points) const
 void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<AreaBand>& bands) const
 {
     QVector<RenderedSeries> rendered;
-    const auto add = [this, columns, &rendered](int index, const QVector<QPointF>& edge, const QVector<QPointF>& baseline) {
-        // Stacked edges share their X grid. Keep both edges on that grid so adjoining bands meet.
-        const bool stacked = !baseline.isEmpty();
-        const int limit = stacked ? edge.size() : columns;
-        const auto points = FluentChartMath::decimate(edge, xRange_, limit);
+    const auto add = [this, &rendered](int index, const QVector<QPointF>& points, const QVector<QPointF>& baseline) {
         if (points.isEmpty())
             return;
         RenderedSeries line{index, {}, {}, {}, {}};
@@ -294,9 +356,8 @@ void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<
             line.path = seriesPath(mapped);
         if (fillArea_ && points.size() > 1) {
             line.fill = line.path;
-            if (stacked) {
-                const auto lower = FluentChartMath::decimate(baseline, xRange_, limit);
-                line.fill.connectPath(seriesPath(plotPoints(lower)).toReversed());
+            if (!baseline.isEmpty()) {
+                line.fill.connectPath(seriesPath(plotPoints(baseline)).toReversed());
             } else {
                 const qreal y = mapPoint(QPointF(xRange_.minimum, 0)).y();
                 line.fill.lineTo(line.path.currentPosition().x(), y);
@@ -307,13 +368,37 @@ void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<
         rendered.append(std::move(line));
     };
     if (fillArea_) {
-        for (const auto& band : bands)
-            add(band.index, band.edge, band.baseline);
+        QVector<double> sharedX;
+        const bool dense = interpolation_ == Interpolation::Linear &&
+            std::any_of(bands.cbegin(), bands.cend(), [columns](const AreaBand& band) {
+                return !band.baseline.isEmpty() && band.edge.size() / 6 > columns;
+            });
+        if (dense) {
+            // Adjoining bands retain the same X positions so their shared edges still meet.
+            for (const auto& band : bands) {
+                if (!band.baseline.isEmpty())
+                    addBandColumns(sharedX, band.edge, band.baseline, xRange_, columns);
+            }
+            std::sort(sharedX.begin(), sharedX.end());
+            sharedX.erase(std::unique(sharedX.begin(), sharedX.end()), sharedX.end());
+        }
+        for (const auto& band : bands) {
+            if (band.baseline.isEmpty()) {
+                add(band.index, FluentChartMath::decimate(band.edge, xRange_, columns), {});
+            } else if (dense) {
+                const auto samples = bandSamples(band.edge, band.baseline, sharedX, xRange_);
+                add(band.index, samples.first, samples.second);
+            } else {
+                const int limit = band.edge.size();
+                add(band.index, FluentChartMath::decimate(band.edge, xRange_, limit),
+                    FluentChartMath::decimate(band.baseline, xRange_, limit));
+            }
+        }
     } else {
         for (int i = 0; i < series().size(); ++i) {
             const auto& item = series().at(i);
             if (item.visible)
-                add(i, item.points, {});
+                add(i, FluentChartMath::decimate(item.points, xRange_, columns), {});
         }
     }
     painter.save();
