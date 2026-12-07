@@ -729,7 +729,10 @@ bool GalleryWindow::captureAll(const QString& outputDirectory)
     check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "data-grid") == 0,
           "Search matches Chinese page descriptions");
     search_->setText(QStringLiteral("集合"));
-    check(visibleCards_ == 3, "Search matches Chinese category names");
+    const auto collectionCount = std::count_if(pages().cbegin(), pages().cend(), [](const GalleryPage& page) {
+        return qstrcmp(page.category, "Collections") == 0;
+    });
+    check(visibleCards_ == collectionCount, "Search matches Chinese category names");
     search_->setText(QStringLiteral("DataTable"));
     check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "data-grid") == 0,
           "Search matches component aliases");

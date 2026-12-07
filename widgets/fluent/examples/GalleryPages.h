@@ -30,6 +30,7 @@ const QVector<Category>& categories();
 const QVector<GalleryPage>& pages();
 QVector<GalleryPage> desktopPages();
 QVector<GalleryPage> chartPages();
+void propertyGrids(QVBoxLayout* page);
 
 QVBoxLayout* samplePanel(QVBoxLayout* page, const QString& heading, const QString& caption = QString());
 void comboBoxes(QVBoxLayout* page);

@@ -39,6 +39,7 @@
 #include <vizkit/fluent/FluentListView.h>
 #include <vizkit/fluent/FluentTreeView.h>
 #include <vizkit/fluent/FluentDataGrid.h>
+#include <vizkit/fluent/FluentPropertyGrid.h>
 #include <vizkit/fluent/FluentPagination.h>
 #include <vizkit/fluent/FluentPagingProxyModel.h>
 #include <vizkit/fluent/FluentAxis.h>
