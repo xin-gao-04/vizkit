@@ -69,6 +69,33 @@ void lineCharts(QVBoxLayout* page)
     row->addWidget(loading, 1);
 }
 
+void legendOverflowChart(QVBoxLayout* page)
+{
+    auto* panel = samplePanel(page, QStringLiteral("多传感器趋势"),
+        QStringLiteral("点击 Legend 中的 +N，或按 Tab 选中后按 Enter，查看全部 series。"
+                       "可搜索名称并勾选要显示的曲线。名称截断时，悬停可在 tooltip 中查看全名。"));
+    auto* chart = new FluentLineChart;
+    chart->setObjectName(QStringLiteral("gallery-legend-overflow-chart"));
+    chart->setTitle(QStringLiteral("园区各楼层温度"));
+    chart->setLegendPosition(FluentChartBase::LegendPosition::Top);
+    chart->setXAxis({FluentAxis::Scale::Numeric, QStringLiteral("h"), 0});
+    chart->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("°C"), 1});
+    chart->setMinimumHeight(320);
+    auto* model = new FluentChartModel(chart);
+    QVector<FluentChartSeries> sensors;
+    for (int i = 0; i < 15; ++i) {
+        const auto name = QStringLiteral("传感器 %1 · %2 楼%3层北侧走廊环境监测点")
+                          .arg(i + 1, 2, 10, QLatin1Char('0')).arg(QChar('A' + i / 5)).arg(i % 5 + 1);
+        FluentChartSeries sensor{name, {}, i, i < 5};
+        for (int hour = 8; hour <= 18; ++hour)
+            sensor.points.append(QPointF(hour, 21 + 0.45 * i + 1.7 * std::sin(hour * 0.45 + i * 0.3)));
+        sensors.append(std::move(sensor));
+    }
+    model->setSeries(std::move(sensors));
+    chart->setModel(model);
+    panel->addWidget(chart);
+}
+
 void realtimeCharts(QVBoxLayout* page)
 {
     auto* samples = samplePanel(page, QStringLiteral("渲染工作站"),
@@ -299,6 +326,8 @@ QVector<GalleryPage> chartPages()
     return {
         {"line-chart", "Charts", "Line / Trend", "比较密集的时间序列，并放大查看局部区间。",
             Id::Chart, lineCharts, "FluentLineChart timeseries zoom step crosshair"},
+        {"legend-overflow", "Charts", "Legend Overflow", "搜索并切换 Legend 中的 series。",
+            Id::Chart, legendOverflowChart, "FluentLineChart legend overflow search series"},
         {"realtime-chart", "Charts", "Realtime Trend", "绘制实时采样数据，查看实际绘制帧率。",
             Id::Chart, realtimeCharts, "FluentRealtimeChart streaming telemetry fps ring buffer"},
         {"area-chart", "Charts", "Area", "填充曲线下方区域，并通过堆叠查看各序列的总量。",
