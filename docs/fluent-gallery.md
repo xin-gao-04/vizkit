@@ -5,7 +5,9 @@ Press Ctrl+F to search and Enter to open the first match. The Settings entry
 controls reduced motion. `VizKitFluentQuickStart` shows a small host window
 with a text input and a live theme toggle.
 
-[Light preview](assets/fluent-gallery-light.png) · [Dark preview](assets/fluent-gallery-dark.png) · [Host API](fluent.md)
+The tour shows the Gallery's Chinese interface.
+
+[Full tour (36 seconds)](assets/fluent-gallery.gif) · [Light preview](assets/fluent-gallery-light.png) · [Dark preview](assets/fluent-gallery-dark.png) · [Host API](fluent.md)
 
 <table>
 <tr>
