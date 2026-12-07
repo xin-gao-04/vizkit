@@ -11,6 +11,7 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSignalSpy>
 #include <QStandardItemModel>
@@ -237,6 +238,9 @@ private slots:
     void scatterHoverDamageAndHit();
     void themesAndStates();
     void legendAndNavigation();
+    void legendOverflow();
+    void legendWrap();
+    void legendElision();
     void realtimeMetricsAndPause();
     void realtimeWrappedWindow();
     void sparklineVariants();
@@ -770,6 +774,146 @@ void ChartTests::legendAndNavigation()
     QVERIFY(chart.visibleRange().minimum > keyboardZoom.minimum);
     QTest::keyClick(&chart, Qt::Key_Home);
     QVERIFY(chart.visibleRange() == full);
+}
+
+void ChartTests::legendOverflow()
+{
+    QVector<FluentChartSeries> series;
+    for (int i = 0; i < 15; ++i)
+        series.append({QStringLiteral("Sensor %1").arg(i + 1, 2, 10, QLatin1Char('0')), {{0, 1}, {1, 2}}});
+    FluentChartModel model;
+    model.setSeries(series);
+    FluentLineChart chart;
+    chart.resize(330, 250);
+    chart.setModel(&model);
+    chart.show();
+
+    const auto chips = chart.findChildren<QCheckBox*>(QString(), Qt::FindDirectChildrenOnly);
+    QCOMPARE(chips.size(), series.size());
+    const int hidden = int(std::count_if(chips.cbegin(), chips.cend(), [](const QCheckBox* chip) {
+        return chip->isHidden();
+    }));
+    QVERIFY(hidden > 0 && hidden < chips.size());
+    auto* overflow = chart.findChild<QPushButton*>(QStringLiteral("fluent-chart-legend-overflow"));
+    QVERIFY(overflow && overflow->isVisible());
+    QCOMPARE(overflow->text(), QStringLiteral("+%1").arg(hidden));
+    QVERIFY(!overflow->accessibleName().isEmpty());
+    QCOMPARE(overflow->focusPolicy(), Qt::StrongFocus);
+
+    const auto popupName = QStringLiteral("fluent-chart-legend-popup");
+    QVERIFY(!chart.findChild<FluentPopupSurface*>(popupName));
+    overflow->setFocus(Qt::TabFocusReason);
+    QTest::keyClick(overflow, Qt::Key_Return);
+    QPointer<FluentPopupSurface> popup = chart.findChild<FluentPopupSurface*>(popupName);
+    QVERIFY(popup && popup->isVisible());
+    const auto rows = popup->findChildren<QCheckBox*>();
+    QCOMPARE(rows.size(), series.size());
+    for (int i = 0; i < rows.size(); ++i)
+        QCOMPARE(rows.at(i)->accessibleName(), series.at(i).name);
+    auto* scroll = popup->findChild<QScrollArea*>();
+    QVERIFY(scroll);
+    QTRY_VERIFY(scroll->verticalScrollBar()->maximum() > 0);
+
+    QTest::mouseClick(rows.first(), Qt::LeftButton);
+    QVERIFY(!model.series().first().visible);
+    QVERIFY(!chips.first()->isChecked());
+    model.setSeriesVisible(0, true);
+    QVERIFY(rows.first()->isChecked());
+    QVERIFY(chips.first()->isChecked());
+
+    auto* search = popup->findChild<QLineEdit*>();
+    QVERIFY(search && search->isVisible());
+    QTest::keyClicks(search, QStringLiteral("sensor 15"));
+    QVERIFY(rows.first()->isHidden());
+    QVERIFY(rows.last()->isVisible());
+    QTest::mouseClick(rows.last(), Qt::LeftButton);
+    QVERIFY(!model.series().last().visible);
+    QVERIFY(!chips.last()->isChecked());
+    QTest::keyClick(search, Qt::Key_Escape);
+    QTRY_VERIFY(popup.isNull());
+
+    QTest::mouseClick(chips.first(), Qt::LeftButton);
+    QTest::keyClick(overflow, Qt::Key_Space);
+    popup = chart.findChild<FluentPopupSurface*>(popupName);
+    QVERIFY(popup && popup->isVisible());
+    QVERIFY(popup->findChild<QLineEdit*>()->text().isEmpty());
+    QVERIFY(!popup->findChild<QCheckBox*>()->isChecked());
+    QTest::mouseClick(&chart, Qt::LeftButton, Qt::NoModifier, QPoint(2, 2));
+    QTRY_VERIFY(popup.isNull());
+}
+
+void ChartTests::legendWrap()
+{
+    QVector<FluentChartSeries> series(10, {QStringLiteral("Temperature sensor"), {{0, 1}}});
+    FluentChartModel model;
+    model.setSeries(series);
+    FluentLineChart chart;
+    chart.setLegendPosition(FluentChartBase::LegendPosition::Top);
+    chart.setModel(&model);
+    const auto chips = chart.findChildren<QCheckBox*>(QString(), Qt::FindDirectChildrenOnly);
+    const int inset = FluentTokens::space(FluentSpace::M);
+    const int gap = FluentTokens::space(FluentSpace::Xs);
+    chart.resize(2 * (chips.first()->sizeHint().width() + inset) + gap, 260);
+    chart.show();
+    auto* overflow = chart.findChild<QPushButton*>(QStringLiteral("fluent-chart-legend-overflow"));
+    QVERIFY(overflow && overflow->isVisible());
+    QCOMPARE(chart.legendMaxRows(), 1);
+    QCOMPARE(overflow->text(), QStringLiteral("+9"));
+    const int top = chips.first()->y();
+
+    QSignalSpy changes(&chart, &FluentChartBase::legendMaxRowsChanged);
+    chart.setLegendMaxRows(2);
+    QCOMPARE(changes.count(), 1);
+    QCOMPARE(chips.at(1)->y(), top);
+    QVERIFY(chips.at(2)->isVisible());
+    QVERIFY(chips.at(2)->y() > top);
+    QCOMPARE(overflow->y(), chips.at(2)->y());
+    QCOMPARE(overflow->text(), QStringLiteral("+7"));
+
+    series.resize(4);
+    model.setSeries(series);
+    QVERIFY(!overflow->isVisible());
+    QVERIFY(chips.at(3)->isVisible());
+    QCOMPARE(chips.at(3)->y(), chips.at(2)->y());
+    chart.setLegendMaxRows(0);
+    QCOMPARE(chart.legendMaxRows(), 1);
+    QCOMPARE(changes.count(), 2);
+    QCOMPARE(overflow->text(), QStringLiteral("+3"));
+    chart.setLegendMaxRows(-2);
+    QCOMPARE(changes.count(), 2);
+}
+
+void ChartTests::legendElision()
+{
+    const QString longName(90, QLatin1Char('W'));
+    FluentChartModel model;
+    model.setSeries({{longName, {{0, 1}}}, {QStringLiteral("Short"), {{0, 2}}}});
+    FluentLineChart chart;
+    chart.resize(240, 250);
+    chart.setModel(&model);
+    chart.show();
+    const auto chips = chart.findChildren<QCheckBox*>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(chips.first()->isVisible());
+    QCOMPARE(chips.first()->toolTip(), longName);
+
+    auto* overflow = chart.findChild<QPushButton*>(QStringLiteral("fluent-chart-legend-overflow"));
+    QVERIFY(overflow && overflow->isVisible());
+    overflow->click();
+    QPointer<FluentPopupSurface> popup =
+        chart.findChild<FluentPopupSurface*>(QStringLiteral("fluent-chart-legend-popup"));
+    QVERIFY(popup && popup->isVisible());
+    QVERIFY(popup->findChild<QLineEdit*>()->isHidden());
+    const auto rows = popup->findChildren<QCheckBox*>();
+    QTRY_COMPARE(rows.first()->toolTip(), longName);
+    QVERIFY(rows.last()->toolTip().isEmpty());
+
+    const int inset = FluentTokens::space(FluentSpace::M);
+    const int gap = FluentTokens::space(FluentSpace::Xs);
+    chart.resize(chips.first()->sizeHint().width() + chips.last()->sizeHint().width() + 2 * inset + gap, 250);
+    QVERIFY(chips.first()->toolTip().isEmpty());
+    QVERIFY(!overflow->isVisible());
+    QTRY_VERIFY(popup.isNull());
+    QCOMPARE(chart.findChildren<QCheckBox*>().size(), 2);
 }
 
 void ChartTests::realtimeMetricsAndPause()

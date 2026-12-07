@@ -1,15 +1,21 @@
 #include <vizkit/fluent/FluentChartBase.h>
 
+#include <vizkit/fluent/FluentButton.h>
+#include <vizkit/fluent/FluentCheckBox.h>
 #include <vizkit/fluent/FluentControl.h>
 #include <vizkit/fluent/FluentEmptyState.h>
 #include <vizkit/fluent/FluentIcons.h>
+#include <vizkit/fluent/FluentPopupSurface.h>
+#include <vizkit/fluent/FluentScrollArea.h>
 #include <vizkit/fluent/FluentSkeleton.h>
 #include <vizkit/fluent/FluentStyleHelper.h>
+#include <vizkit/fluent/FluentTextInput.h>
 #include <vizkit/fluent/FluentTheme.h>
 #include <QCheckBox>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QStringList>
+#include <QVBoxLayout>
 #include <algorithm>
 
 namespace vizkit { namespace fluent {
@@ -70,6 +76,11 @@ public:
     }
 
     void setColorIndex(int index) { index_ = index; }
+    void updateToolTip() { setToolTip(width() < sizeHint().width() ? text() : QString()); }
+    int minimumElidedWidth() const
+    {
+        return textInset() + fontMetrics().horizontalAdvance(QChar(0x2026)) + space(S::Sn);
+    }
 
     QSize sizeHint() const override
     {
@@ -110,11 +121,130 @@ private:
     int index_ = 0;
 };
 
+class LegendPopupCheckBox final : public FluentCheckBox
+{
+public:
+    explicit LegendPopupCheckBox(QWidget* parent) : FluentCheckBox(parent)
+    {
+        setControlSize(FluentSize::Small);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        setFixedHeight(T::controlHeight(controlSize()));
+    }
+
+    void setLabel(const QString& label)
+    {
+        if (accessibleName() == label)
+            return;
+        setAccessibleName(label);
+        updateLabel();
+    }
+
+    bool hasHeightForWidth() const override { return false; }
+
+protected:
+    void resizeEvent(QResizeEvent* event) override
+    {
+        FluentCheckBox::resizeEvent(event);
+        updateLabel();
+    }
+
+private:
+    void updateLabel()
+    {
+        const auto label = accessibleName();
+        const int inset = T::indicatorSize(controlSize()) + 2 * space(S::Xs) + space(S::Sn);
+        auto display = Draw::elide(fontMetrics(), label, width() - inset);
+        setToolTip(display == label ? QString() : label);
+        setText(display.replace(QLatin1Char('&'), QStringLiteral("&&")));
+    }
+};
+
 } // namespace
+
+class ChartLegendPopup final : public FluentPopupSurface
+{
+public:
+    explicit ChartLegendPopup(FluentChartBase* chart)
+        : FluentPopupSurface(chart), chart_(chart), search_(new FluentTextInput(this)),
+          scroll_(new FluentScrollArea(this)), list_(new QWidget), rows_(new QVBoxLayout(list_))
+    {
+        setObjectName(QStringLiteral("fluent-chart-legend-popup"));
+        setAccessibleName(tr("Chart legend"));
+        search_->setPlaceholderText(tr("Search series"));
+        search_->setAccessibleName(search_->placeholderText());
+        search_->setClearButtonEnabled(true);
+        scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll_->setFixedWidth(3 * T::minimumFieldWidth());
+        scroll_->setWidget(list_);
+        scroll_->viewport()->setAutoFillBackground(false);
+        list_->setAutoFillBackground(false);
+        rows_->setContentsMargins(0, 0, 0, 0);
+        rows_->setSpacing(space(S::Xxs));
+        rows_->addStretch();
+
+        auto* layout = new QVBoxLayout(this);
+        const int margin = space(S::S);
+        layout->setContentsMargins(margin, margin, margin, margin);
+        layout->setSpacing(margin);
+        layout->addWidget(search_);
+        layout->addWidget(scroll_);
+        connect(search_, &QLineEdit::textChanged, this, &ChartLegendPopup::filterRows);
+        connect(this, &FluentPopupSurface::dismissed, this, &QObject::deleteLater);
+    }
+
+    void sync(const QVector<QCheckBox*>& legend)
+    {
+        while (items_.size() > legend.size())
+            delete items_.takeLast();
+        for (int i = 0; i < legend.size(); ++i) {
+            if (i == items_.size()) {
+                auto* item = new LegendPopupCheckBox(list_);
+                rows_->insertWidget(i, item);
+                items_.append(item);
+                connect(item, &QCheckBox::clicked, this, [this, i](bool checked) {
+                    if (auto* model = chart_->model())
+                        model->setSeriesVisible(i, checked);
+                });
+            }
+            items_.at(i)->setLabel(legend.at(i)->text());
+            items_.at(i)->setChecked(legend.at(i)->isChecked());
+        }
+        search_->setVisible(items_.size() > 8);
+        if (search_->isHidden())
+            search_->clear();
+        const int visibleRows = qMin(8, items_.size());
+        scroll_->setFixedHeight(visibleRows * T::controlHeight(FluentSize::Small) +
+                               qMax(0, visibleRows - 1) * rows_->spacing());
+        filterRows();
+    }
+
+    void open(QWidget* anchor)
+    {
+        openBelow(anchor);
+        activateWindow();
+        QWidget* first = search_->isVisible() ? static_cast<QWidget*>(search_) : items_.first();
+        first->setFocus(Qt::PopupFocusReason);
+    }
+
+private:
+    void filterRows()
+    {
+        const auto query = search_->text().trimmed();
+        for (auto* item : items_)
+            item->setVisible(item->accessibleName().contains(query, Qt::CaseInsensitive));
+    }
+
+    FluentChartBase* chart_;
+    FluentTextInput* search_;
+    FluentScrollArea* scroll_;
+    QWidget* list_;
+    QVBoxLayout* rows_;
+    QVector<LegendPopupCheckBox*> items_;
+};
 
 FluentChartBase::FluentChartBase(QWidget* parent)
     : QWidget(parent), control_(new ChartFocusControl(this)), empty_(new FluentEmptyState(this)),
-      skeleton_(new FluentSkeleton(this))
+      skeleton_(new FluentSkeleton(this)), legendOverflow_(new FluentButton(this))
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(true);
@@ -122,6 +252,12 @@ FluentChartBase::FluentChartBase(QWidget* parent)
     empty_->setTitle(tr("No chart data"));
     empty_->setIconName(FluentIcons::name(FluentIcons::Id::Chart));
     skeleton_->hide();
+    legendOverflow_->setObjectName(QStringLiteral("fluent-chart-legend-overflow"));
+    legendOverflow_->setControlSize(FluentSize::Small);
+    legendOverflow_->setAppearance(FluentButton::Appearance::Outline);
+    legendOverflow_->setFocusPolicy(Qt::StrongFocus);
+    legendOverflow_->setAutoDefault(true);
+    connect(legendOverflow_, &FluentButton::clicked, this, &FluentChartBase::openLegendPopup);
     layoutChart();
 }
 
@@ -231,6 +367,16 @@ void FluentChartBase::setLegendPosition(LegendPosition position)
     emit legendPositionChanged(legendPosition_);
 }
 
+void FluentChartBase::setLegendMaxRows(int rows)
+{
+    rows = qMax(1, rows);
+    if (legendMaxRows_ == rows)
+        return;
+    legendMaxRows_ = rows;
+    layoutChart();
+    emit legendMaxRowsChanged(legendMaxRows_);
+}
+
 void FluentChartBase::setToolTipsEnabled(bool enabled)
 {
     toolTips_ = enabled;
@@ -257,8 +403,21 @@ void FluentChartBase::syncLegend()
         item->setColorIndex(series().at(i).colorIndex < 0 ? i : series().at(i).colorIndex);
         item->setChecked(series().at(i).visible);
     }
+    if (!legend_.isEmpty())
+        setTabOrder(legend_.last(), legendOverflow_);
     layoutChart();
+    if (legendPopup_ && legendPopup_->isVisible())
+        legendPopup_->sync(legend_);
     syncContent();
+}
+
+void FluentChartBase::openLegendPopup()
+{
+    if (!legendOverflow_->isVisible() || (legendPopup_ && legendPopup_->isVisible()))
+        return;
+    legendPopup_ = new ChartLegendPopup(this);
+    legendPopup_->sync(legend_);
+    legendPopup_->open(legendOverflow_);
 }
 
 void FluentChartBase::syncContent()
@@ -280,36 +439,11 @@ void FluentChartBase::layoutChart()
     if (!subtitle_.isEmpty())
         top += lineHeight(Text::Caption1) + gap;
 
-    const bool showLegend = legendPosition_ != LegendPosition::Hidden && !loading_;
-    if (showLegend && !legend_.isEmpty()) {
-        const int row = LegendButton::heightHint();
-        int x = 0;
-        int y = 0;
-        QVector<QRect> items;
-        for (auto* item : legend_) {
-            const int itemWidth = qMin(available, item->sizeHint().width());
-            if (x > 0 && x + itemWidth > available) {
-                x = 0;
-                y += row + gap;
-            }
-            items.append(QRect(x + inset, y, itemWidth, row));
-            x += itemWidth + gap;
-        }
-        const int total = y + row + gap;
-        const int legendTop = legendPosition_ == LegendPosition::Top ? top : qMax(top, bottom - total + gap);
-        for (int i = 0; i < items.size(); ++i) {
-            const auto geometry = items.at(i).translated(0, legendTop);
-            legend_.at(i)->setGeometry(geometry);
-            legend_.at(i)->setVisible(geometry.bottom() < bottom && geometry.width() > 0);
-        }
-        if (legendPosition_ == LegendPosition::Top)
-            top += total;
-        else
-            bottom -= total;
-    } else {
-        for (auto* item : legend_)
-            item->hide();
-    }
+    const int legendHeight = layoutLegend(QRect(inset, top, available, qMax(0, bottom - top)));
+    if (legendPosition_ == LegendPosition::Top)
+        top += legendHeight;
+    else
+        bottom -= legendHeight;
 
     chartRect_ = QRectF(inset, top, available, qMax(0, bottom - top));
     empty_->setGeometry(chartRect_.toRect());
@@ -319,6 +453,72 @@ void FluentChartBase::layoutChart()
     update();
 }
 
+int FluentChartBase::layoutLegend(const QRect& area)
+{
+    const int gap = space(S::Xs);
+    const int row = LegendButton::heightHint();
+    const int rowStep = row + gap;
+    const int available = area.width();
+    const bool showLegend = legendPosition_ != LegendPosition::Hidden && !loading_ && available > 0;
+    const int rows = showLegend ? qMin(legendMaxRows_, area.height() / rowStep) : 0;
+    QVector<QRect> items;
+    QRect overflow;
+    int x = 0;
+    int y = 0;
+    if (rows > 0) {
+        for (auto* item : legend_) {
+            const int width = qMin(available, item->sizeHint().width());
+            if (x > 0 && x + width > available) {
+                if (y == (rows - 1) * rowStep)
+                    break;
+                x = 0;
+                y += rowStep;
+            }
+            items.append(QRect(x, y, width, row));
+            x += width + gap;
+        }
+        if (items.size() < legend_.size()) {
+            for (;;) {
+                const int hidden = legend_.size() - items.size();
+                legendOverflow_->setText(QStringLiteral("+%1").arg(hidden));
+                const int chipWidth = qMin(available, legendOverflow_->sizeHint().width());
+                const int itemSpace = available - chipWidth - gap;
+                if (x + chipWidth <= available) {
+                    overflow = QRect(x, y, chipWidth, row);
+                    break;
+                }
+                auto& last = items.last();
+                // An oversized first label can still share the row with the overflow button.
+                auto* button = static_cast<LegendButton*>(legend_.at(items.size() - 1));
+                if (last.x() == 0 && itemSpace >= button->minimumElidedWidth()) {
+                    last.setWidth(itemSpace);
+                    overflow = QRect(itemSpace + gap, y, chipWidth, row);
+                    break;
+                }
+                x = last.x() == 0 ? 0 : last.x() - gap;
+                items.removeLast();
+            }
+            legendOverflow_->setAccessibleName(tr("Show all chart series (%1 in overflow)")
+                                               .arg(legend_.size() - items.size()));
+        }
+    }
+
+    const int height = items.isEmpty() && overflow.isEmpty() ? 0 : y + rowStep;
+    const int legendTop = legendPosition_ == LegendPosition::Bottom
+                        ? area.y() + area.height() - height + gap : area.y();
+    for (int i = 0; i < legend_.size(); ++i) {
+        auto* item = static_cast<LegendButton*>(legend_.at(i));
+        if (i < items.size()) {
+            item->setGeometry(items.at(i).translated(area.x(), legendTop));
+            item->updateToolTip();
+        }
+        item->setVisible(i < items.size());
+    }
+    if (!overflow.isEmpty())
+        legendOverflow_->setGeometry(overflow.translated(area.x(), legendTop));
+    legendOverflow_->setVisible(!overflow.isEmpty());
+    return height;
+}
 void FluentChartBase::paintHeading(QPainter& painter) const
 {
     int y = space(S::M);
