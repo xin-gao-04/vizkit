@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QList>
 #include <QPointer>
 #include <QWidget>
 
@@ -30,14 +31,21 @@ public:
     static HitTest hitTest(const QPoint& point, const QSize& windowSize, unsigned dpi, bool maximized,
                            HitTest titleArea = HitTest::Client);
 
+    // Point in the top-level widget's client coordinates, in Qt logical pixels.
+    HitTest titleHitTest(const QPoint& clientPoint) const;
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    bool hasAttachedTitleBar() const;
+    void watchTitleBarParents();
+    void syncTitleBar();
     void syncFrame();
 
     QPointer<QWidget> window_;
     QPointer<FluentTitleBar> titleBar_;
+    QList<QPointer<QWidget>> titleBarParents_;
     bool enabled_ = true;
 #ifdef Q_OS_WIN
     WId nativeId_ = 0;

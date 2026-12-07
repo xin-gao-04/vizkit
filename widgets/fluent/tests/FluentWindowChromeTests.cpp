@@ -7,10 +7,13 @@
 #include <vizkit/fluent/FluentTitleBar.h>
 
 #include "OffscreenPlatform.h"
+#include "../src/layout/WindowChromeMetrics.h"
 
 #include <QAbstractButton>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QLabel>
+#include <QPushButton>
 #include <QSignalSpy>
 #include <QTest>
 #include <QVBoxLayout>
@@ -24,7 +27,8 @@ class FluentWindowChromeTests : public QObject
 private slots:
     void titleBarActions();
     void centerAndTrailingWidgets();
-    void hitTestBordersAndCaption();
+    void hitTestBorders();
+    void titleHitTest();
     void nativeFrameFallback();
     void messageTimeout();
     void statusSlotsAndProgress();
@@ -86,14 +90,20 @@ void FluentWindowChromeTests::centerAndTrailingWidgets()
     QVERIFY(search->geometry().right() < trailing->geometry().left());
     QVERIFY(trailing->geometry().right() < title.minimizeButton()->geometry().left());
 
-    QPointer<QWidget> previous = search;
+    title.addTrailingWidget(search);
+    QVERIFY(!title.centerWidget());
+    QPointer<QWidget> moved = search;
     auto* replacement = new FluentLabel(QStringLiteral("Home"));
     title.setCenterWidget(replacement);
     QCOMPARE(title.centerWidget(), replacement);
+    QPointer<QWidget> previous = replacement;
+    title.setCenterWidget(nullptr);
     QTRY_VERIFY(previous.isNull());
+    QVERIFY(moved && moved->isVisible());
+    QVERIFY(trailing->geometry().right() < moved->geometry().left());
 }
 
-void FluentWindowChromeTests::hitTestBordersAndCaption()
+void FluentWindowChromeTests::hitTestBorders()
 {
     using Hit = FluentFramelessWindow::HitTest;
     const QSize size(640, 480);
@@ -109,11 +119,11 @@ void FluentWindowChromeTests::hitTestBordersAndCaption()
     QCOMPARE(hit(400, 479), Hit::Bottom);
     QCOMPARE(hit(639, 479), Hit::BottomRight);
     QCOMPARE(hit(200, 40), Hit::Client);
-    QCOMPARE(hit(600, 24, 96, false, Hit::MaximizeButton), Hit::MaximizeButton);
-    QCOMPARE(hit(30, 16, 96, false, Hit::Caption), Hit::Caption);
     QCOMPARE(hit(30, 11, 144, false, Hit::Caption), Hit::Top);
     QCOMPARE(hit(30, 12, 144, false, Hit::Caption), Hit::Caption);
     QCOMPARE(hit(0, 0, 192, true, Hit::Caption), Hit::Caption);
+    QCOMPARE(detail::scaleResizeBorder(QSize(10, 15), 120, 144), QSize(12, 18));
+    QCOMPARE(detail::scaleResizeBorder(QSize(12, 18), 144, 96), QSize(8, 12));
 
     QElapsedTimer timer;
     timer.start();
@@ -123,6 +133,49 @@ void FluentWindowChromeTests::hitTestBordersAndCaption()
     const double hitMs = timer.nsecsElapsed() / 1000000.0;
     QCOMPARE(borderHits, 30000);
     qInfo("100,000 hit tests: %.2f ms", hitMs);
+}
+
+void FluentWindowChromeTests::titleHitTest()
+{
+    using Hit = FluentFramelessWindow::HitTest;
+    QWidget window;
+    QWidget other;
+    QWidget container(&window);
+    container.setGeometry(8, 12, 700, 90);
+    auto* title = new FluentTitleBar(&container);
+    title->setGeometry(5, 6, 690, title->height());
+    auto* search = new FluentSearchBox;
+    auto* command = new QPushButton(QStringLiteral("Options"));
+    title->setCenterWidget(search);
+    title->addTrailingWidget(command);
+    FluentFramelessWindow chrome(&window, title);
+    window.resize(720, 240);
+    window.show();
+    title->setWindowButtonsVisible(true);
+    QApplication::processEvents();
+
+    const auto centerOf = [&window](QWidget* widget) {
+        return widget->mapTo(&window, widget->rect().center());
+    };
+    const QPoint caption = title->mapTo(&window, QPoint(20, title->height() / 2));
+    QCOMPARE(chrome.titleHitTest(caption), Hit::Caption);
+    QCOMPARE(chrome.titleHitTest(centerOf(search)), Hit::Client);
+    QCOMPARE(chrome.titleHitTest(centerOf(command)), Hit::Client);
+    QCOMPARE(chrome.titleHitTest(centerOf(title->maximizeButton())), Hit::MaximizeButton);
+    QCOMPARE(chrome.titleHitTest(centerOf(title->closeButton())), Hit::Client);
+
+    container.setParent(&other);
+    other.show();
+    container.show();
+    QVERIFY(title->isVisible());
+    QCOMPARE(title->targetWindow(), nullptr);
+    QCOMPARE(chrome.titleHitTest(caption), Hit::Client);
+    container.setParent(&window);
+    container.show();
+    QCOMPARE(title->targetWindow(), &window);
+    QCOMPARE(chrome.titleHitTest(caption), Hit::Caption);
+    delete title;
+    QCOMPARE(chrome.titleHitTest(caption), Hit::Client);
 }
 
 void FluentWindowChromeTests::nativeFrameFallback()
@@ -192,19 +245,36 @@ void FluentWindowChromeTests::statusSlotsAndProgress()
     QVERIFY(progress->isHidden());
     QCOMPARE(modeChanges.count(), 4);
     QCOMPARE(modeChanges.at(1).at(0).value<Mode>(), Mode::Indeterminate);
+
+    status.setProgressMode(Mode::Determinate);
+    progress->setRange(0, 0);
+    QCOMPARE(status.progressMode(), Mode::Indeterminate);
+    status.setProgressMode(Mode::Determinate);
+    QCOMPARE(status.progressMode(), Mode::Determinate);
+    QVERIFY(!progress->isIndeterminate());
+    progress->hide();
+    QCOMPARE(status.progressMode(), Mode::Hidden);
 }
 
 void FluentWindowChromeTests::themePainting()
 {
+    auto& theme = FluentTheme::instance();
+    const auto original = theme.mode();
+    theme.setMode(FluentTheme::Mode::Light);
     QWidget window;
+    window.setPalette(theme.tokens().widgetPalette());
     QVBoxLayout layout(&window);
     layout.setContentsMargins(0, 0, 0, 0);
     layout.setSpacing(0);
     FluentTitleBar title;
     title.setTitle(QStringLiteral("Notes"));
     title.setCenterWidget(new FluentSearchBox);
+    auto* titleItem = new QLabel(QStringLiteral("Notes"));
+    title.addTrailingWidget(titleItem);
     FluentStatusBar status;
     status.addLeftItem(QStringLiteral("Ready"));
+    auto* statusItem = new QLabel(QStringLiteral("Online"));
+    status.addRightItem(statusItem);
     status.setProgressMode(FluentStatusBar::ProgressMode::Determinate);
     status.progressBar()->setValue(70);
     layout.addWidget(&title);
@@ -213,13 +283,20 @@ void FluentWindowChromeTests::themePainting()
     window.show();
     QApplication::processEvents();
 
-    auto& theme = FluentTheme::instance();
-    const auto original = theme.mode();
-    theme.setMode(FluentTheme::Mode::Light);
     const auto light = window.grab().toImage();
+    const auto lightText = theme.tokens().widgetPalette().color(QPalette::WindowText);
+    const auto titleLightText = titleItem->palette().color(QPalette::WindowText);
+    const auto statusLightText = statusItem->palette().color(QPalette::WindowText);
     theme.setMode(FluentTheme::Mode::Dark);
     const auto dark = window.grab().toImage();
+    const auto darkText = theme.tokens().widgetPalette().color(QPalette::WindowText);
+    const auto titleDarkText = titleItem->palette().color(QPalette::WindowText);
+    const auto statusDarkText = statusItem->palette().color(QPalette::WindowText);
     theme.setMode(original);
+    QCOMPARE(titleLightText, lightText);
+    QCOMPARE(statusLightText, lightText);
+    QCOMPARE(titleDarkText, darkText);
+    QCOMPARE(statusDarkText, darkText);
     const QPoint titleSample(4, 8);
     const QPoint statusSample(4, title.height() + 4);
     for (const auto& sample : {titleSample, statusSample})

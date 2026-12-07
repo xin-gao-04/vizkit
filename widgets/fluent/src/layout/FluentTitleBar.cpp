@@ -127,7 +127,12 @@ FluentTitleBar::FluentTitleBar(QWidget* parent)
         if (guard && target_)
             target_->close();
     });
-    connect(&FluentTheme::instance(), &FluentTheme::themeChanged, this, [this] { update(); });
+    const auto applyTheme = [this] {
+        setPalette(tokens().widgetPalette());
+        update();
+    };
+    connect(&FluentTheme::instance(), &FluentTheme::themeChanged, this, applyTheme);
+    applyTheme();
 }
 
 void FluentTitleBar::setTitle(const QString& title)
@@ -162,8 +167,11 @@ void FluentTitleBar::setCenterWidget(QWidget* widget)
 
 void FluentTitleBar::addTrailingWidget(QWidget* widget)
 {
-    if (widget)
+    if (widget) {
+        if (center_ == widget)
+            center_.clear();
         trailing_->addWidget(widget, 0, Qt::AlignVCenter);
+    }
 }
 
 void FluentTitleBar::setTargetWindow(QWidget* window)

@@ -1,11 +1,12 @@
 #include <vizkit/fluent/FluentFramelessWindow.h>
 #include <vizkit/fluent/FluentTitleBar.h>
 
+#include "WindowChromeMetrics.h"
 #include <QAbstractButton>
 #include <QEvent>
 #include <QGuiApplication>
+#include <QTimer>
 #include <QWindow>
-#include <QtMath>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -41,6 +42,21 @@ Hit hitTestWithBorder(const QPoint& point, const QSize& size, const QSize& borde
 
 constexpr LONG_PTR frameStyles = WS_THICKFRAME | WS_CAPTION | WS_MAXIMIZEBOX | WS_MINIMIZEBOX;
 
+unsigned systemDpi()
+{
+    using DpiForSystem = UINT (WINAPI*)();
+    static const auto getDpi = reinterpret_cast<DpiForSystem>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForSystem"));
+    if (getDpi)
+        return getDpi();
+    const HDC screen = GetDC(nullptr);
+    if (!screen)
+        return baseDpi;
+    const int dpi = GetDeviceCaps(screen, LOGPIXELSX);
+    ReleaseDC(nullptr, screen);
+    return dpi > 0 ? unsigned(dpi) : baseDpi;
+}
+
 QSize resizeBorder(HWND window, qreal qtScale)
 {
     using DpiForWindow = UINT (WINAPI*)(HWND);
@@ -48,13 +64,16 @@ QSize resizeBorder(HWND window, qreal qtScale)
     static const auto user32 = GetModuleHandleW(L"user32.dll");
     static const auto getDpi = reinterpret_cast<DpiForWindow>(GetProcAddress(user32, "GetDpiForWindow"));
     static const auto getMetric = reinterpret_cast<MetricsForDpi>(GetProcAddress(user32, "GetSystemMetricsForDpi"));
-    const UINT dpi = getDpi ? getDpi(window) : UINT(qRound(qtScale * baseDpi));
-    if (getMetric && dpi) {
+    UINT dpi = getDpi ? getDpi(window) : 0;
+    if (!dpi)
+        dpi = UINT(qRound(qtScale * baseDpi));
+    if (getMetric) {
         const int padding = getMetric(SM_CXPADDEDBORDER, dpi);
         return {getMetric(SM_CXSIZEFRAME, dpi) + padding, getMetric(SM_CYSIZEFRAME, dpi) + padding};
     }
     const int padding = GetSystemMetrics(SM_CXPADDEDBORDER);
-    return {GetSystemMetrics(SM_CXSIZEFRAME) + padding, GetSystemMetrics(SM_CYSIZEFRAME) + padding};
+    const QSize border(GetSystemMetrics(SM_CXSIZEFRAME) + padding, GetSystemMetrics(SM_CYSIZEFRAME) + padding);
+    return detail::scaleResizeBorder(border, systemDpi(), dpi);
 }
 
 long nativeHit(Hit hit)
@@ -106,16 +125,53 @@ FluentFramelessWindow::FluentFramelessWindow(QWidget* window, FluentTitleBar* ti
     if (window_)
         window_->installEventFilter(this);
     if (titleBar_) {
-        titleBar_->setTargetWindow(window_.data());
-        titleBar_->setWindowButtonsVisible(isActive());
+        watchTitleBarParents();
+        connect(titleBar_, &QObject::destroyed, this, [this] {
+            titleBar_.clear();
+            watchTitleBarParents();
+            QTimer::singleShot(0, this, &FluentFramelessWindow::syncFrame);
+        });
     }
-    syncFrame();
+    syncTitleBar();
+    // SetWindowPos sends WM_NCCALCSIZE synchronously. Let the host store the
+    // helper for nativeEvent forwarding before refreshing an existing HWND.
+    QTimer::singleShot(0, this, &FluentFramelessWindow::syncFrame);
+}
+
+bool FluentFramelessWindow::hasAttachedTitleBar() const
+{
+    return window_ && titleBar_ && titleBar_->window() == window_;
+}
+
+void FluentFramelessWindow::watchTitleBarParents()
+{
+    for (const auto& parent : titleBarParents_) {
+        if (parent)
+            parent->removeEventFilter(this);
+    }
+    titleBarParents_.clear();
+    for (auto* widget = static_cast<QWidget*>(titleBar_.data()); widget && widget != window_;
+         widget = widget->parentWidget()) {
+        widget->installEventFilter(this);
+        titleBarParents_.append(widget);
+    }
+}
+
+void FluentFramelessWindow::syncTitleBar()
+{
+    if (!titleBar_)
+        return;
+    if (hasAttachedTitleBar())
+        titleBar_->setTargetWindow(window_.data());
+    else if (titleBar_->targetWindow() == window_)
+        titleBar_->setTargetWindow(nullptr);
+    titleBar_->setWindowButtonsVisible(isActive());
 }
 
 bool FluentFramelessWindow::isActive() const
 {
 #ifdef Q_OS_WIN
-    return enabled_ && window_ && window_->isWindow() && !(window_->windowFlags() & Qt::FramelessWindowHint) &&
+    return enabled_ && hasAttachedTitleBar() && window_->isWindow() && !(window_->windowFlags() & Qt::FramelessWindowHint) &&
            QGuiApplication::platformName() == QLatin1String("windows");
 #else
     return false;
@@ -127,26 +183,39 @@ void FluentFramelessWindow::setEnabled(bool enabled)
     if (enabled_ == enabled)
         return;
     enabled_ = enabled;
-    if (titleBar_)
-        titleBar_->setWindowButtonsVisible(isActive());
+    syncTitleBar();
     syncFrame();
 }
 
 FluentFramelessWindow::HitTest FluentFramelessWindow::hitTest(const QPoint& point, const QSize& windowSize,
                                                              unsigned dpi, bool maximized, HitTest titleArea)
 {
-    const int border = qMax(1, qRound(defaultBorder * qreal(dpi) / baseDpi));
-    return hitTestWithBorder(point, windowSize, QSize(border, border), maximized, titleArea);
+    const auto border = detail::scaleResizeBorder(QSize(defaultBorder, defaultBorder), baseDpi, dpi);
+    return hitTestWithBorder(point, windowSize, border, maximized, titleArea);
+}
+
+FluentFramelessWindow::HitTest FluentFramelessWindow::titleHitTest(const QPoint& clientPoint) const
+{
+    if (!hasAttachedTitleBar() || !titleBar_->isVisible())
+        return Hit::Client;
+    const auto local = titleBar_->mapFrom(window_.data(), clientPoint);
+    const auto* button = titleBar_->maximizeButton();
+    if (button->isVisible() && button->isEnabled() && titleBar_->childAt(local) == button)
+        return Hit::MaximizeButton;
+    return titleBar_->isCaptionPoint(local) ? Hit::Caption : Hit::Client;
 }
 
 bool FluentFramelessWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == window_) {
+    if (event->type() == QEvent::ParentChange) {
+        watchTitleBarParents();
+        syncTitleBar();
+        syncFrame();
+    } else if (watched == window_) {
         switch (event->type()) {
         case QEvent::Show:
         case QEvent::WinIdChange:
-            if (titleBar_)
-                titleBar_->setWindowButtonsVisible(isActive());
+            syncTitleBar();
             syncFrame();
             break;
 #ifdef Q_OS_WIN
@@ -216,21 +285,17 @@ bool FluentFramelessWindow::nativeEvent(const QByteArray& eventType, void* messa
     };
     const auto hitAt = [this, hwnd, &qtScale](POINT screen) {
         RECT outer;
-        if (!GetWindowRect(hwnd, &outer))
+        if (window_->isFullScreen() || !GetWindowRect(hwnd, &outer))
             return Hit::Client;
         const QSize size(outer.right - outer.left, outer.bottom - outer.top);
         const QPoint relative(screen.x - outer.left, screen.y - outer.top);
         const qreal scale = qtScale();
         const auto border = resizeBorder(hwnd, scale);
         const auto edge = hitTestWithBorder(relative, size, border, IsZoomed(hwnd) != FALSE, Hit::Client);
-        if (edge != Hit::Client || !titleBar_ || !titleBar_->isVisible() || !ScreenToClient(hwnd, &screen))
+        if (edge != Hit::Client || !ScreenToClient(hwnd, &screen))
             return edge;
         const QPoint client(qFloor(screen.x / scale), qFloor(screen.y / scale));
-        const auto local = titleBar_->mapFrom(window_.data(), client);
-        const auto* button = titleBar_->maximizeButton();
-        if (button->isVisible() && button->isEnabled() && titleBar_->childAt(local) == button)
-            return Hit::MaximizeButton;
-        return titleBar_->isCaptionPoint(local) ? Hit::Caption : Hit::Client;
+        return titleHitTest(client);
     };
     const auto setMaximizeState = [this](bool hovered, bool pressed) {
         maximizeHovered_ = hovered;

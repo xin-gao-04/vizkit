@@ -237,6 +237,9 @@ it handles the message. Otherwise call the base implementation. This works
 with a `QWidget` or `QMainWindow` subclass. The helper uses native edges and
 corners for resizing and reports the maximize button to Windows 11 for Snap
 Layouts. The title bar's embedded widgets remain interactive.
+For an already visible window, the helper refreshes the frame on the next
+event loop turn so the host can store the forwarding pointer. Moving the
+title bar out of the window or deleting it restores the native frame.
 
 On other platforms, with the offscreen plugin, or after `setEnabled(false)`,
 the window uses its native frame and the helper hides the title bar's window

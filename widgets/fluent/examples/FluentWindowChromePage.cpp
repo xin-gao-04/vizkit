@@ -83,6 +83,7 @@ class ChromeDemo final : public QWidget
 public:
     explicit ChromeDemo(QWidget* parent) : QWidget(parent, Qt::Window)
     {
+        setObjectName(QStringLiteral("windowChromeDemo"));
         setAttribute(Qt::WA_DeleteOnClose);
         setWindowTitle(QStringLiteral("便笺工作区"));
         resize(720, 430);
@@ -125,9 +126,11 @@ void windowChrome(QVBoxLayout* page)
     auto* open = new FluentButton(QStringLiteral("打开无边框演示窗口"));
     open->setAppearance(FluentButton::Appearance::Primary);
     native->addWidget(open, 0, Qt::AlignLeft);
-    QObject::connect(open, &FluentButton::clicked, open, [open, demo = QPointer<ChromeDemo>()]() mutable {
+    QObject::connect(open, &FluentButton::clicked, open, [open] {
+        auto* gallery = open->window();
+        auto* demo = gallery->findChild<QWidget*>(QStringLiteral("windowChromeDemo"), Qt::FindDirectChildrenOnly);
         if (!demo)
-            demo = new ChromeDemo(open->parentWidget());
+            demo = new ChromeDemo(gallery);
         if (demo->isMinimized())
             demo->setWindowState(demo->windowState() & ~Qt::WindowMinimized);
         demo->show();

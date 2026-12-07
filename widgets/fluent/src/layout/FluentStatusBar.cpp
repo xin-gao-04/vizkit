@@ -98,11 +98,17 @@ void FluentStatusBar::showMessage(const QString& text, int timeoutMs, FluentStat
 
 void FluentStatusBar::clearMessage() { showMessage(QString()); }
 
+FluentStatusBar::ProgressMode FluentStatusBar::progressMode() const
+{
+    if (progress_->isHidden())
+        return ProgressMode::Hidden;
+    return progress_->isIndeterminate() ? ProgressMode::Indeterminate : ProgressMode::Determinate;
+}
+
 void FluentStatusBar::setProgressMode(ProgressMode mode)
 {
-    if (progressMode_ == mode)
+    if (progressMode() == mode)
         return;
-    progressMode_ = mode;
     progress_->setIndeterminate(mode == ProgressMode::Indeterminate);
     progress_->setVisible(mode != ProgressMode::Hidden);
     emit progressModeChanged(mode);
@@ -111,6 +117,7 @@ void FluentStatusBar::setProgressMode(ProgressMode mode)
 void FluentStatusBar::applyTheme()
 {
     auto palette = tokens().widgetPalette();
+    setPalette(palette);
     palette.setColor(QPalette::WindowText, color(statusInk(messageStatus_)));
     message_->setPalette(palette);
     update();

@@ -33,12 +33,13 @@ public:
     void showMessage(const QString& text, int timeoutMs = 0, FluentStatus status = FluentStatus::Neutral);
     void clearMessage();
 
-    ProgressMode progressMode() const { return progressMode_; }
+    ProgressMode progressMode() const;
     void setProgressMode(ProgressMode mode);
     FluentProgressBar* progressBar() const { return progress_; }
 
 signals:
     void messageChanged(const QString& text);
+    // Emitted when setProgressMode() changes the mode.
     void progressModeChanged(vizkit::fluent::FluentStatusBar::ProgressMode mode);
 
 protected:
@@ -53,7 +54,6 @@ private:
     FluentProgressBar* progress_;
     QTimer messageTimer_;
     FluentStatus messageStatus_ = FluentStatus::Neutral;
-    ProgressMode progressMode_ = ProgressMode::Hidden;
 };
 
 }} // namespace vizkit::fluent
