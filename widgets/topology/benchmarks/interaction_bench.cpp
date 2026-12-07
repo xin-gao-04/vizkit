@@ -1,6 +1,7 @@
 #include <vizkit/topology/EffectLayer.h>
 #include <vizkit/topology/NetworkSnapshot.h>
 #include <vizkit/topology/TopologyWidget.h>
+#include "../src/SmokeFixtures.h"
 #include "../../../tests/BenchmarkSamples.h"
 #include "../../../tools/OffscreenPlatform.h"
 #include <QApplication>
@@ -95,6 +96,18 @@ bool parsing()
     return complete;
 }
 
+bool stressFixture()
+{
+    bool complete = true;
+    measure("topology_2048_stress_fixture", [&](int) {
+        const auto section = stressTree(totalNodes);
+        const int links = section.graph.edges.size();
+        complete = complete && section.graph.nodes.size() == totalNodes &&
+                   links == totalNodes - 1 && section.linkActivity.size() == links;
+    });
+    return complete;
+}
+
 void heat()
 {
     HeatField field;
@@ -179,7 +192,7 @@ int main(int argc, char** argv)
         heat();
     if ((filter.isEmpty() || filter == QStringLiteral("flow")) && !flow())
         return 1;
-    if ((filter.isEmpty() || filter == QStringLiteral("parse")) && !parsing())
+    if ((filter.isEmpty() || filter == QStringLiteral("parse")) && (!parsing() || !stressFixture()))
         return 1;
     return 0;
 }

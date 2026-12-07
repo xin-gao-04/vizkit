@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include <vizkit/topology/NetworkSnapshot.h>
+#include "../src/SmokeFixtures.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -148,6 +149,27 @@ static void garbageTest() {
     std::puts("Packet bounds and malformed input: PASS | caps 128 nodes / 8 interfaces / 3072 links | 5 nodes | 1 valid route");
 }
 
+static void stressPacketsTest() {
+    const int count=2048;
+    const auto section=stressTree(count);
+    const auto& nodes=section.graph.nodes;
+    const auto& edges=section.graph.edges;
+    assert(accept(section.graph).ok());
+    assert(nodes.size()==count&&edges.size()==count-1&&section.linkActivity.size()==edges.size());
+    assert(section.inferredType==NetworkTopologyType::Tree&&!section.typeMismatch&&section.hubId=="id:1");
+    for(int i=0;i<count;++i) {
+        assert(nodes[i].id==QStringLiteral("id:%1").arg(i+1));
+        assert(nodes[i].labels.value("kind")=="Workstation");
+        if(i==0) continue;
+        const auto& activity=section.linkActivity.at(i-1);
+        assert(edges[i-1].first.nodeId==nodes[(i-1)/3].id&&edges[i-1].second.nodeId==nodes[i].id);
+        assert(activity.multiplicity==1&&activity.pairs.size()==1&&activity.loadPercent>=20);
+        const bool online=i%4!=1&&((i-1)/3)%4!=1;
+        assert(activity.online==online);
+    }
+    std::puts("Stress packet assembly: PASS | 2048 parsed nodes | 2047 parsed routes");
+}
+
 static void bufferTest() {
     SnapshotBuffer buffer;
     const auto publish=[&](quint64 version) {
@@ -204,6 +226,7 @@ static void bufferTest() {
 int main() {
     parseTest();
     garbageTest();
+    stressPacketsTest();
     bufferTest();
-    std::puts("Network snapshot tests passed (3 groups).");
+    std::puts("Network snapshot tests passed (4 groups).");
 }

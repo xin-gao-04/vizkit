@@ -18,6 +18,11 @@
    Supply the optional period callback when the source has an adjustable period.
    The source must outlive the widget. Its stop() must wait for callbacks to finish.
 
+Each raw packet holds up to 128 nodes. A new packet with the same network
+name replaces that network's snapshot. The 2,048-node UI stress fixture
+parses several valid packets and assembles their parsed nodes and links
+into one tree for layout and interaction checks.
+
 For a host that already has its own snapshot lifecycle, <vizkit/topology/DisplayGraph.h>
 also exposes adapt(source, mapper). The mapper returns a DisplayGraph with
 stable node and edge IDs and optional endpoint port IDs. The helper validates
