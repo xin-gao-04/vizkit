@@ -323,11 +323,8 @@ QRect CollectionDelegate::contentRect(const QStyleOptionViewItem& options, const
     return visual(text);
 }
 
-void CollectionDelegate::paint(QPainter* painter, const QStyleOptionViewItem& options, const QModelIndex& index) const
+void CollectionDelegate::paintBackground(QPainter& p, const QStyleOptionViewItem& options, const QModelIndex& index) const
 {
-    QPainter& p = *painter;
-    p.save();
-    p.setClipRect(options.rect, Qt::IntersectClip);
     if (kind_ != Kind::Tree) {
         const auto fill = rowFill(options, index);
         if (fill.isValid()) {
@@ -342,6 +339,22 @@ void CollectionDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         p.fillRect(options.rect.left(), options.rect.bottom() + 1 - stroke, options.rect.width(),
                    stroke, color(C::NeutralStroke2));
     }
+}
+
+void CollectionDelegate::paintFocus(QPainter& p, const QStyleOptionViewItem& options) const
+{
+    if ((options.state & QStyle::State_HasFocus) && state_->focusVisible() && kind_ != Kind::Tree) {
+        const int inset = T::stroke(FluentStroke::Thick);
+        Draw::focusRing(p, options.rect.adjusted(inset, inset, -inset, -inset), controlRadius(), tokens());
+    }
+}
+
+void CollectionDelegate::paint(QPainter* painter, const QStyleOptionViewItem& options, const QModelIndex& index) const
+{
+    QPainter& p = *painter;
+    p.save();
+    p.setClipRect(options.rect, Qt::IntersectClip);
+    paintBackground(p, options, index);
     const bool enabled = options.state & QStyle::State_Enabled;
     const auto ink = color(enabled ? C::NeutralForeground1 : C::NeutralForegroundDisabled);
     const auto text = contentRect(options, index, &p);
@@ -413,10 +426,7 @@ void CollectionDelegate::paint(QPainter* painter, const QStyleOptionViewItem& op
         }
         p.drawText(main, alignment, Draw::elide(metrics, primary, main.width()));
     }
-    if ((options.state & QStyle::State_HasFocus) && state_->focusVisible() && kind_ != Kind::Tree) {
-        const int inset = T::stroke(FluentStroke::Thick);
-        Draw::focusRing(p, options.rect.adjusted(inset, inset, -inset, -inset), controlRadius(), tokens());
-    }
+    paintFocus(p, options);
     p.restore();
 }
 

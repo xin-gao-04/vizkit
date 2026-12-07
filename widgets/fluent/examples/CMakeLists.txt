@@ -1,4 +1,4 @@
-add_executable(VizKitFluentGallery WIN32 main.cpp GalleryWindow.cpp GalleryPages.cpp CollectionPages.cpp DesktopPages.cpp)
+add_executable(VizKitFluentGallery WIN32 main.cpp GalleryWindow.cpp GalleryPages.cpp CollectionPages.cpp DesktopPages.cpp ChartPages.cpp)
 target_link_libraries(VizKitFluentGallery PRIVATE vizkit::fluent)
 add_executable(VizKitFluentQuickStart WIN32 QuickStart.cpp)
 target_link_libraries(VizKitFluentQuickStart PRIVATE vizkit::fluent)

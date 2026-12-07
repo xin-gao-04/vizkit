@@ -10,7 +10,8 @@ The library draws its own surfaces and icons. The Gallery uses fictional example
 [Light preview](assets/fluent-gallery-light.png) ·
 [Basic Input, Selection and Text](assets/fluent-input-preview.png) ·
 [Collections and Navigation](assets/fluent-collections-preview.png) ·
-[Menus, Dialogs and Status](assets/fluent-surfaces-preview.png)
+[Menus, Dialogs and Status](assets/fluent-surfaces-preview.png) ·
+[Charts preview](assets/fluent-charts-preview.png)
 
 ## Available controls
 
@@ -232,6 +233,92 @@ edits hour and minute in 24-hour format and commits with Enter or Apply.
 Escape dismisses the open popup. Use `setDateRange(first, last)` to cap the
 calendar and date field to an inclusive window. [Windows date and time controls](https://learn.microsoft.com/en-us/windows/apps/develop/ui/controls/date-and-time)
 
+## Charts
+
+The Charts category contains seven QPainter widgets. The plots follow the
+Fluent light and dark themes and use the active accent for the first series.
+Set a title or call `setAccessibleName()` with a description of the data.
+Tab to a legend item and press Space to toggle it. The legend exposes the
+series name and checked state to Qt accessibility. Use `setLoading(true)`
+while data arrives and customize the empty message with `emptyState()`.
+
+![Fluent Line, Area, Pie, Bar and Scatter chart previews](assets/fluent-charts-preview.png)
+
+| Widget | Input and options |
+| --- | --- |
+| `FluentLineChart` | Numerical or UTC X values, straight, smoothed or stepped lines and optional markers. Scroll or use +/− to zoom. Drag or use the arrow keys to pan. Double-click or press Home to reset. `visibleRangeChanged` reports changes. |
+| `FluentRealtimeChart` | Configure names with `setSeriesNames()` and append with `append(seriesIndex, timeMs, value)`. Set window length, point capacity per series and refresh cap. `setPaused()` and `setPauseOnHover()` freeze the view while the buffer keeps receiving points. |
+| `FluentAreaChart` | Uses the line chart axes and navigation. Enable `setStacked(true)` to accumulate positive and negative values separately. Stacks align on the combined X values and use linear interpolation between samples and zero beyond each series. Enable `setGradientEnabled(true)` for a translucent gradient. |
+| `FluentBarChart` | Set labels with `setCategories()` and use each category's zero-based index as X. Switch between grouped and stacked columns or horizontal bars. The last value for a repeated category wins. Optional value labels appear when they fit. |
+| `FluentScatterChart` | Set a common dot diameter with `setMarkerSize()` or supply `FluentChartSeries::pointSizes` for individual bubbles. Diameters are in logical pixels and travel with their points when the model sorts by X. |
+| `FluentPieChart` | Each visible series contributes one slice equal to the sum of its positive Y values. Enable percentage labels. Use `setInnerRadiusRatio()` and `setCenterText()` for a donut. Percentages use the total of the visible slices. |
+| `FluentSparkline` | Pass a vector of values with `setValues()` and select line, area or bar with `setAppearance()`. For a DataGrid cell, set `SparklineValuesRole` to a `QVariantList`, keep descriptive `Qt::DisplayRole` text, and install `FluentSparklineDelegate` with `setItemDelegateForColumn()`. |
+
+### Feed a chart
+
+Charts observe a caller-owned `FluentChartModel`. Put points in
+`FluentChartSeries::points` and call `setSeries()` for the initial data or
+`setPoints(index, points)` for an update. X values may be numeric or UTC
+milliseconds since the Unix epoch. The model removes non-finite samples and
+stably sorts by X. A legend toggle updates the model's visibility flag, so
+multiple charts using the same model share the selection.
+
+```cpp
+auto* chart = new FluentLineChart(parent);
+chart->setTitle(QStringLiteral("Studio temperature"));
+chart->setXAxis({FluentAxis::Scale::Time, {}, -1});
+chart->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("°C"), 1});
+
+auto* model = new FluentChartModel(chart);
+constexpr qint64 start = 1780653600000;
+model->setSeries({{QStringLiteral("East studio"),
+                  {{double(start), 21.4}, {double(start + 60000), 22.1}}}});
+chart->setModel(model);
+layout->addWidget(chart);
+```
+
+For an existing Qt item model, create a `FluentChartModelAdapter`, call
+`setSourceModel(tableModel)` and attach the adapter with `chart->setModel(adapter)`.
+The adapter reads the root rows, uses column zero for X and each remaining
+column for a named Y series. It reads `Qt::DisplayRole` by default, accepts
+numeric X, `QDateTime` or `QDate` (midnight UTC), and skips invalid cells.
+The adapter rebuilds on source edits. Use the realtime API for high-rate feeds.
+
+For realtime data, submit nondecreasing timestamps per series on the GUI
+thread. For a worker-thread source, deliver batches through a queued Qt
+connection. The ring evicts the oldest points when full. A single timer
+publishes pending samples together, up to the configured refresh rate.
+`metrics()` reports actual paints per second, accepted points per second and
+mean chart paint duration over approximately one second.
+
+### Performance
+
+Dense lines retain first, last, minimum and maximum samples per physical
+pixel column. Hover uses binary search against the original points. The
+line chart caches the painted plot until the data, range, layout,
+theme or device pixel ratio changes. Stacked areas preserve a shared X
+grid so adjoining fills meet.
+
+Measured on Windows with Qt 5.12.9, MSVC x64 Release and an Intel Core
+Ultra X7 358H. The chart used a 900 × 320 logical-pixel surface at DPR 1
+with the offscreen platform. The realtime run used two series, a 30-second
+window, and a 60 frames/s refresh cap. Each reading averages three
+one-second measurement intervals after warm-up.
+
+| Input rate | Actual paints/s | Accepted points/s | Mean paint (ms) |
+| ---: | ---: | ---: | ---: |
+| 1 Hz | 1.00 | 2.00 | 3.03 |
+| 5 Hz | 5.01 | 10.01 | 3.31 |
+| 10 Hz | 9.99 | 19.99 | 5.25 |
+| 30 Hz | 30.08 | 60.15 | 7.05 |
+| 60 Hz | 55.33 | 116.65 | 8.31 |
+
+A line chart with 100,000 points took **13.46 ms** when rebuilding the plot
+and **0.64 ms** when reusing it, using the median of 20 paints for each case.
+Replay this measurement with
+`build-fluent/bin/vizkit_fluent_chart_tests.exe --measure`. The input clock
+and OS timer scheduling affect the actual throughput.
+
 ## Add a control and a Gallery page
 
 1. Put `FluentXxx.h` under `widgets/fluent/include/vizkit/fluent` and choose
@@ -239,8 +326,8 @@ calendar and date field to an inclusive window. [Windows date and time controls]
    in the component CMake file and add the include to `Fluent.h`.
 2. Use the state helper and token roles in painting. Add a behavior check and
    a light/dark grab in the corresponding suite under `widgets/fluent/tests`.
-3. Add a page entry in `widgets/fluent/examples/GalleryPages.cpp` or
-   `DesktopPages.cpp` with a unique capture ID, category, name, description,
+3. Add a page entry in `widgets/fluent/examples/GalleryPages.cpp`,
+   `DesktopPages.cpp` or `ChartPages.cpp` with a unique capture ID, category, name, description,
    icon and factory. The optional keywords field adds searchable aliases.
    Build a sample panel in the factory. The Home grid, search and smoke run
    read the registry.
@@ -259,7 +346,7 @@ ctest --test-dir build-fluent --output-on-failure
 .\build-fluent\bin\VizKitFluentGallery.exe --smoke .\build-fluent\gallery-capture
 ```
 
-The smoke run captures the launcher window, full Home content, 52 component
+The smoke run captures the launcher window, full Home content, 59 component
 pages, and interactive surfaces in light and dark. It records pixel
 dimensions and device pixel ratios in `motion-check.txt`. Set
 `QT_SCALE_FACTOR` to `1`, `1.5`, or `2` to repeat at a specific scale.
@@ -272,6 +359,9 @@ painter coordinate system for original icons are outside its scan.
 
 ## Current limits
 
+- Chart axes support numeric and UTC time scales. Scatter and categorical
+  charts use pointer hover to inspect data values. Keyboard interaction with
+  these charts is through the legend controls.
 - Calendar selects one date. The date range limits which days can be selected.
 - Navigation items are flat and can be separated by group headers. Minimal
   mode expands in the host layout.

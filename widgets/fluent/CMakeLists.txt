@@ -9,6 +9,9 @@ set(fluent_headers
     FluentBadge FluentTag FluentToken FluentAvatar FluentDivider FluentLabel
     FluentItemRoles FluentEmptyState FluentSkeleton FluentListView FluentTreeView FluentDataGrid
     FluentPagination FluentPagingProxyModel
+    FluentAxis FluentChartMath FluentChartModel FluentChartModelAdapter FluentRingBuffer FluentChartBase
+    FluentLineChart FluentRealtimeChart FluentAreaChart FluentBarChart FluentScatterChart
+    FluentPieChart FluentSparkline FluentSparklineDelegate
     FluentComboBox FluentAutoComplete FluentComboboxEdit
     FluentMenu FluentMenuBar FluentCommandBar FluentToolBar
     FluentNavigationView FluentTabView FluentPivot FluentBreadcrumb
@@ -40,6 +43,19 @@ vizkit_add_widget(fluent
     src/collections/Pagination.cpp
     src/collections/PickerPopup.cpp
     src/collections/Pickers.cpp
+    src/charts/FluentAxis.cpp
+    src/charts/ChartAxes.cpp
+    src/charts/FluentChartMath.cpp
+    src/charts/FluentChartModel.cpp
+    src/charts/FluentChartModelAdapter.cpp
+    src/charts/FluentChartBase.cpp
+    src/charts/FluentLineChart.cpp
+    src/charts/FluentRealtimeChart.cpp
+    src/charts/FluentAreaChart.cpp
+    src/charts/FluentBarChart.cpp
+    src/charts/FluentScatterChart.cpp
+    src/charts/FluentPieChart.cpp
+    src/charts/FluentSparkline.cpp
     src/commanding/Menus.cpp
     src/commanding/CommandBar.cpp
     src/layout/NavigationView.cpp

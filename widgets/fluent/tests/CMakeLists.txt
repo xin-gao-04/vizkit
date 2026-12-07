@@ -29,6 +29,16 @@ endif()
 add_test(NAME fluent_desktop COMMAND vizkit_fluent_desktop_tests -o -,txt)
 set_tests_properties(fluent_desktop PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
 
+add_executable(vizkit_fluent_chart_tests ChartTests.cpp)
+set_target_properties(vizkit_fluent_chart_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vizkit_fluent_chart_tests PRIVATE vizkit::fluent Qt5::Test)
+target_include_directories(vizkit_fluent_chart_tests PRIVATE "${VizKit_SOURCE_DIR}/tools")
+if(MSVC)
+    target_compile_options(vizkit_fluent_chart_tests PRIVATE /utf-8 /W4)
+endif()
+add_test(NAME fluent_charts COMMAND vizkit_fluent_chart_tests -o -,txt)
+set_tests_properties(fluent_charts PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
+
 vizkit_add_demo_smoke(fluent VizKitFluentGallery "Fluent Gallery UI smoke passed.")
 
 add_test(NAME fluent_control_tokens COMMAND "${CMAKE_COMMAND}"

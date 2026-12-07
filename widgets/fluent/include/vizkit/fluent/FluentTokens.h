@@ -103,6 +103,10 @@ enum class FluentColor {
     DangerFillHover,
     DangerFillPressed,
     DangerFillSelected,
+    ChartGridStroke,
+    ChartAxisForeground,
+    ChartCrosshair,
+    ChartTooltipBackground,
     Count
 };
 
@@ -124,6 +128,9 @@ public:
     QColor neutral(int level) const;
     QColor brand(int step) const;
     static QColor contrastingForeground(const QColor& opaqueBackground);
+    static constexpr int chartPaletteSize() { return 8; }
+    QColor chartColor(int index) const;
+    static qreal chartFillOpacity();
     QPalette widgetPalette() const;
 
     static FluentTypography typography(FluentTextStyle style);

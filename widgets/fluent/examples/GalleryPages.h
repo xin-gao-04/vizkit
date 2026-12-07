@@ -29,6 +29,7 @@ struct GalleryPage
 const QVector<Category>& categories();
 const QVector<GalleryPage>& pages();
 QVector<GalleryPage> desktopPages();
+QVector<GalleryPage> chartPages();
 
 QVBoxLayout* samplePanel(QVBoxLayout* page, const QString& heading, const QString& caption = QString());
 void comboBoxes(QVBoxLayout* page);

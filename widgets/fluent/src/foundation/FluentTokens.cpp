@@ -92,6 +92,10 @@ constexpr ColorAlias aliases[] = {
     {"DangerFillHover", "#B10E1C", "#C50F1F"},
     {"DangerFillPressed", "#960B18", "#920C1A"},
     {"DangerFillSelected", "#B10E1C", "#B10E1C"},
+    {"ChartGridStroke", "#E0E0E0", "#525252"},
+    {"ChartAxisForeground", "#616161", "#ADADAD"},
+    {"ChartCrosshair", "#616161", "#ADADAD"},
+    {"ChartTooltipBackground", "#FFFFFF", "#292929"},
 };
 static_assert(sizeof(aliases) / sizeof(aliases[0]) == static_cast<int>(FluentColor::Count),
               "Every color token requires an alias.");
@@ -172,6 +176,19 @@ QColor FluentTokens::contrastingForeground(const QColor& opaqueBackground)
     const qreal level = luminance(opaqueBackground) + 0.05;
     return level / 0.05 >= 1.05 / level ? Qt::black : Qt::white;
 }
+
+QColor FluentTokens::chartColor(int index) const
+{
+    // Fluent UI data visualization hues, with separate tones for the two surfaces.
+    constexpr QRgb light[] = {0xc45012, 0x008578, 0x8764b8, 0xab2778, 0x577b11, 0x986f0b, 0x4867cb};
+    constexpr QRgb dark[] = {0xffa361, 0x4ad7c7, 0xc6a5ed, 0xf28ac3, 0xa7ce57, 0xf0c146, 0xa5a9ff};
+    index = qMax(0, index) % chartPaletteSize();
+    if (index == 0)
+        return brand(dark_ ? 110 : 80);
+    return QColor::fromRgb(dark_ ? dark[index - 1] : light[index - 1]);
+}
+
+qreal FluentTokens::chartFillOpacity() { return 0.18; }
 
 QPalette FluentTokens::widgetPalette() const
 {

@@ -645,7 +645,7 @@ const QVector<Category>& categories()
 {
     static const QVector<Category> result = {
         {"Basic Input", Id::Add}, {"Selection", Id::Check}, {"Text", Id::Text},
-        {"Collections", Id::Grid}, {"Navigation", Id::ArrowRight}, {"Menus & Toolbars", Id::More},
+        {"Collections", Id::Grid}, {"Charts", Id::Chart}, {"Navigation", Id::ArrowRight}, {"Menus & Toolbars", Id::More},
         {"Dialogs & Flyouts", Id::Folder}, {"Status & Info", Id::Info}, {"Layout", Id::File},
         {"Foundation", Id::Palette}
     };
@@ -691,7 +691,7 @@ const QVector<GalleryPage>& pages()
         {"colors", "Foundation", "Colors", "Inspect ramps and semantic aliases.", Id::Palette, colors},
         {"typography", "Foundation", "Typography", "View styles and line heights.", Id::Text, typography},
         {"icons", "Foundation", "Icons", "Browse the built-in icon set.", Id::Grid, icons}
-    } + desktopPages();
+    } + desktopPages() + chartPages();
     return registry;
 }
 

@@ -46,7 +46,8 @@ public:
         Sun,
         Moon,
         Monitor,
-        NavigationPane
+        NavigationPane,
+        Chart
     };
     using Painter = std::function<void(QPainter&, const QRectF&, const QColor&)>;
     using PixmapProvider = std::function<QPixmap(const QSize& logicalSize, qreal devicePixelRatio,

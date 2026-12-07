@@ -24,3 +24,9 @@ Run `VizKitFluentGallery` to explore the current controls. Use
 `VizKitFluentGallery --smoke <directory>` to capture the registry in light and
 dark offscreen. See the [Fluent guide](../../docs/fluent.md) for API conventions,
 test targets, popup and content ownership, and keyboard behavior.
+
+Attach a `FluentChartModel` to Line, Area, Bar, Scatter or Pie, or adapt a Qt
+item model with `FluentChartModelAdapter`. Feed Realtime with
+`append(index, timeMs, value)`. Embed a Sparkline in a layout or install
+`FluentSparklineDelegate` on a DataGrid column. See the
+[Charts guide](../../docs/fluent.md#charts) for the input format and examples.

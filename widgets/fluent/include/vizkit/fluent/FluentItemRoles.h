@@ -16,7 +16,8 @@ enum FluentItemRole {
     CellKindRole,
     CellValueRole,
     StatusRole,
-    SortValueRole
+    SortValueRole,
+    SparklineValuesRole // QVariantList of finite numeric values.
 };
 
 enum class FluentCellKind { Text, Number, Avatar, Status, RelativeTime, Progress };

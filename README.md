@@ -6,15 +6,15 @@
 | --- | --- | --- | --- |
 | Network topology | `vizkit::topology` | `VizKitTopologyDemo` | Renders several named networks (star, mesh, ring, bus, tree, point-to-point, custom) from a stream of packets, with directed links, a background heat map, node glow and flow animation. |
 | OrbitTrace | `vizkit::orbittrace` | `VizKitOrbitTraceDemo` | A 3D trajectory widget: several live tracks, speed coloring, dense-sample thinning, sample picking, light and dark themes. |
-| Fluent | `vizkit::fluent` | `VizKitFluentGallery`, `VizKitFluentQuickStart` | Fluent 2-inspired Qt Widgets with inputs, collections, navigation, layout, popups, and a searchable 52-page Gallery. |
+| Fluent | `vizkit::fluent` | `VizKitFluentGallery`, `VizKitFluentQuickStart` | Fluent 2-inspired Qt Widgets with inputs, collections, charts, navigation, layout, popups, and a searchable 59-page Gallery. |
 
 All demo data is generated locally and fictional. New widgets follow the [component guide](docs/adding-a-component.md).
 
 ## Fluent 2
 
-![VizKit Fluent Gallery tour showing controls, navigation, and theme changes](docs/assets/fluent-gallery.gif)
+![VizKit Fluent Gallery tour showing controls, navigation, theme changes, and 2D charts](docs/assets/fluent-gallery.gif)
 
-`vizkit::fluent` brings inputs, data collections, navigation, and feedback together in a Fluent 2-inspired Qt Widgets library with shared typography, spacing, and color tokens. Explore the controls with fictional data in the searchable `VizKitFluentGallery`, and switch between light and dark themes or cycle the accent colors live. [Fluent host guide](docs/fluent.md)
+`vizkit::fluent` brings inputs, data collections, navigation, and feedback together in a Fluent 2-inspired Qt Widgets library with shared typography, spacing, and color tokens. The Charts category includes line, realtime trend, area, bar, scatter, pie, and sparkline widgets. Explore the controls with fictional data in the searchable `VizKitFluentGallery`, and switch between light and dark themes or cycle the accent colors live. [Fluent host guide](docs/fluent.md)
 
 ## Network topology
 

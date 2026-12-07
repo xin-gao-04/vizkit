@@ -1,0 +1,499 @@
+#include <vizkit/fluent/FluentLineChart.h>
+
+#include "ChartAxes.h"
+
+#include <vizkit/fluent/FluentChartMath.h>
+#include <vizkit/fluent/FluentTheme.h>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QStringList>
+#include <QtMath>
+#include <algorithm>
+#include <cmath>
+
+namespace vizkit { namespace fluent {
+namespace {
+
+using C = FluentColor;
+using T = FluentTokens;
+using S = FluentSpace;
+
+constexpr double yPadding = 0.08;
+constexpr double minimumZoomFraction = 0.0001;
+constexpr double zoomStep = 1.25;
+constexpr double keyboardPan = 0.15;
+
+const FluentTokens& tokens() { return FluentTheme::instance().tokens(); }
+int space(S value) { return T::space(value); }
+
+auto lowerX(const QVector<QPointF>& points, double x)
+{
+    return std::lower_bound(points.cbegin(), points.cend(), x,
+                            [](QPointF point, double value) { return point.x() < value; });
+}
+
+auto upperX(const QVector<QPointF>& points, double x)
+{
+    return std::upper_bound(points.cbegin(), points.cend(), x,
+                            [](double value, QPointF point) { return value < point.x(); });
+}
+
+} // namespace
+
+FluentLineChart::FluentLineChart(QWidget* parent) : FluentChartBase(parent)
+{
+    setNavigationEnabled(true);
+    connect(&FluentTheme::instance(), &FluentTheme::themeChanged, this, &FluentLineChart::invalidatePlot);
+}
+
+void FluentLineChart::setNavigationEnabled(bool enabled)
+{
+    navigationEnabled_ = enabled;
+    setFocusPolicy(enabled ? Qt::StrongFocus : Qt::NoFocus);
+    setAccessibleDescription(enabled ? tr("Use plus or minus to zoom, left or right to pan, and Home to reset.") : QString());
+}
+
+void FluentLineChart::setXAxis(const FluentAxis& axis)
+{
+    xAxis_ = axis;
+    chartDataChanged();
+    update();
+}
+
+void FluentLineChart::setYAxis(const FluentAxis& axis)
+{
+    yAxis_ = axis;
+    invalidatePlot();
+}
+
+void FluentLineChart::setInterpolation(Interpolation value)
+{
+    interpolation_ = value;
+    invalidatePlot();
+}
+
+void FluentLineChart::setMarkersVisible(bool visible)
+{
+    markersVisible_ = visible;
+    invalidatePlot();
+}
+
+void FluentLineChart::resetView() { setView(fullRange_); }
+
+void FluentLineChart::setView(FluentChartRange range, bool repaint)
+{
+    if (xRange_ == range)
+        return;
+    xRange_ = range;
+    dirty_ = true;
+    if (repaint)
+        update();
+    emit visibleRangeChanged(range.minimum, range.maximum);
+}
+
+FluentChartRange FluentLineChart::dataXRange() const
+{
+    FluentChartRange result;
+    bool first = true;
+    for (const auto& item : series()) {
+        if (item.points.isEmpty())
+            continue;
+        const double start = item.points.first().x();
+        const double end = item.points.last().x();
+        result = first ? FluentChartRange{start, end}
+                       : FluentChartRange{qMin(result.minimum, start), qMax(result.maximum, end)};
+        first = false;
+    }
+    if (!first && xAxis_.scale == FluentAxis::Scale::Time && result.minimum == result.maximum) {
+        constexpr double halfSecondMs = 500;
+        return {result.minimum - halfSecondMs, result.maximum + halfSecondMs};
+    }
+    return FluentAxis::normalized(result);
+}
+
+void FluentLineChart::chartDataChanged()
+{
+    const bool following = xRange_ == fullRange_ || !navigationEnabled_;
+    fullRange_ = dataXRange();
+    dirty_ = true;
+    if (following || xRange_.minimum >= fullRange_.maximum || xRange_.maximum <= fullRange_.minimum)
+        setView(fullRange_, false);
+    else
+        setView({qMax(xRange_.minimum, fullRange_.minimum), qMin(xRange_.maximum, fullRange_.maximum)}, false);
+}
+
+void FluentLineChart::invalidatePlot()
+{
+    dirty_ = true;
+    update();
+}
+
+FluentChartRange FluentLineChart::autoYRange(const QVector<AreaBand>& bands) const
+{
+    FluentChartRange range;
+    bool first = true;
+    const auto include = [&range, &first](double y) {
+        range = first ? FluentChartRange{y, y} : FluentChartRange{qMin(range.minimum, y), qMax(range.maximum, y)};
+        first = false;
+    };
+    const auto includeSeries = [this, &include](const QVector<QPointF>& points) {
+        if (points.isEmpty() || points.last().x() < xRange_.minimum || points.first().x() > xRange_.maximum)
+            return;
+        const auto start = lowerX(points, xRange_.minimum);
+        const auto end = upperX(points, xRange_.maximum);
+        for (auto point = start; point != end; ++point)
+            include(point->y());
+        // Include interpolated values where a segment crosses an edge of the window.
+        const auto includeEdge = [this, &include](QPointF left, QPointF right, double x) {
+            const double fraction = FluentAxis::fraction({left.x(), right.x()}, x);
+            include(interpolation_ == Interpolation::Step ? left.y()
+                : FluentAxis::valueAt({left.y(), right.y()}, qBound(0.0, fraction, 1.0)));
+        };
+        if (start != points.cbegin() && start != points.cend() && start->x() > xRange_.minimum)
+            includeEdge(*(start - 1), *start, xRange_.minimum);
+        if (end != points.cend() && end != points.cbegin() && (end - 1)->x() < xRange_.maximum)
+            includeEdge(*(end - 1), *end, xRange_.maximum);
+    };
+    if (fillArea_) {
+        for (const auto& band : bands) {
+            includeSeries(band.edge);
+            if (band.baseline.isEmpty())
+                include(0);
+            else
+                includeSeries(band.baseline);
+        }
+    } else {
+        for (const auto& item : series()) {
+            if (item.visible)
+                includeSeries(item.points);
+        }
+    }
+    return first ? range : FluentAxis::padded(range, yPadding);
+}
+
+QPointF FluentLineChart::mapPoint(QPointF point) const
+{
+    return chart::mapPoint(plot_, xRange_, yRange_, point);
+}
+
+void FluentLineChart::preparePlot(qreal dpr)
+{
+    if (!dirty_ && cachedRect_ == chartRect() && cachedDpr_ == dpr)
+        return;
+    cachedRect_ = chartRect();
+    cachedDpr_ = dpr;
+    dirty_ = false;
+    canvas_ = QPixmap();
+    plot_ = {};
+    if (cachedRect_.isEmpty())
+        return;
+
+    const auto bands = fillArea_ ? areaBands() : QVector<AreaBand>();
+    const int row = chart::captionHeight();
+    yRange_ = autoYRange(bands);
+    const auto yTicks = yAxis_.ticks(yRange_, FluentAxis::targetTickCount(cachedRect_.height(), row + space(S::M)));
+    plot_ = chart::plotBounds(cachedRect_, chart::labelWidth(yTicks));
+    if (plot_.isEmpty())
+        return;
+
+    const int xWidth = chart::labelWidth(xAxis_.ticks(xRange_, 6));
+    const auto xTicks = xAxis_.ticks(xRange_, FluentAxis::targetTickCount(plot_.width(), xWidth + space(S::L)));
+    cachePlot(dpr, xTicks, yTicks, bands);
+}
+
+void FluentLineChart::cachePlot(qreal dpr, const QVector<FluentAxisTick>& xTicks,
+                               const QVector<FluentAxisTick>& yTicks, const QVector<AreaBand>& bands)
+{
+    canvas_ = QPixmap(qCeil(cachedRect_.width() * dpr), qCeil(cachedRect_.height() * dpr));
+    canvas_.setDevicePixelRatio(dpr);
+    canvas_.fill(Qt::transparent);
+    QPainter painter(&canvas_);
+    painter.translate(-cachedRect_.topLeft());
+    chart::paintAxes(painter, cachedRect_, plot_, xRange_, yRange_, xTicks, yTicks);
+    paintSeries(painter, qMax(1, qCeil(plot_.width() * dpr)), bands);
+}
+
+void FluentLineChart::setAreaFill(bool gradient)
+{
+    fillArea_ = true;
+    gradient_ = gradient;
+    invalidatePlot();
+}
+
+double FluentLineChart::markerY(int, QPointF point) const
+{
+    return point.y();
+}
+
+QPolygonF FluentLineChart::plotPoints(const QVector<QPointF>& points, QVector<QPointF>* markers) const
+{
+    QPolygonF polygon;
+    polygon.reserve(points.size());
+    for (int j = 0; j < points.size(); ++j) {
+        QPointF point = points.at(j);
+        const bool inRange = point.x() >= xRange_.minimum && point.x() <= xRange_.maximum;
+        if (!inRange && points.size() > 1) {
+            const QPointF neighbor = points.at(j == 0 ? j + 1 : j - 1);
+            const double x = qBound(xRange_.minimum, point.x(), xRange_.maximum);
+            const QPointF older = point.x() < neighbor.x() ? point : neighbor;
+            const QPointF newer = point.x() < neighbor.x() ? neighbor : point;
+            const double fraction = FluentAxis::fraction({older.x(), newer.x()}, x);
+            const double y = interpolation_ == Interpolation::Step ? older.y()
+                : FluentAxis::valueAt({older.y(), newer.y()}, qBound(0.0, fraction, 1.0));
+            point = QPointF(x, y);
+        }
+        const QPointF mapped = mapPoint(point);
+        polygon.append(mapped);
+        if (markers && inRange)
+            markers->append(mapped);
+    }
+    return polygon;
+}
+
+QPainterPath FluentLineChart::seriesPath(const QPolygonF& points) const
+{
+    QPainterPath path(points.first());
+    for (int j = 1; j < points.size(); ++j) {
+        const QPointF previous = points.at(j - 1);
+        const QPointF mapped = points.at(j);
+        if (interpolation_ == Interpolation::Smooth) {
+            const qreal middle = (previous.x() + mapped.x()) / 2;
+            path.cubicTo(QPointF(middle, previous.y()), QPointF(middle, mapped.y()), mapped);
+        } else {
+            if (interpolation_ == Interpolation::Step)
+                path.lineTo(mapped.x(), previous.y());
+            path.lineTo(mapped);
+        }
+    }
+    return path;
+}
+
+void FluentLineChart::paintSeries(QPainter& painter, int columns, const QVector<AreaBand>& bands) const
+{
+    QVector<RenderedSeries> rendered;
+    const auto add = [this, columns, &rendered](int index, const QVector<QPointF>& edge, const QVector<QPointF>& baseline) {
+        // Stacked edges share their X grid. Keep both edges on that grid so adjoining bands meet.
+        const bool stacked = !baseline.isEmpty();
+        const int limit = stacked ? edge.size() : columns;
+        const auto points = FluentChartMath::decimate(edge, xRange_, limit);
+        if (points.isEmpty())
+            return;
+        RenderedSeries line{index, {}, {}, {}, {}};
+        const bool mark = points.size() == 1 || (markersVisible_ && points.size() <= plot_.width() / space(S::Sn));
+        auto mapped = plotPoints(points, mark ? &line.markers : nullptr);
+        if (!fillArea_ && interpolation_ == Interpolation::Linear)
+            line.polyline = std::move(mapped);
+        else
+            line.path = seriesPath(mapped);
+        if (fillArea_ && points.size() > 1) {
+            line.fill = line.path;
+            if (stacked) {
+                const auto lower = FluentChartMath::decimate(baseline, xRange_, limit);
+                line.fill.connectPath(seriesPath(plotPoints(lower)).toReversed());
+            } else {
+                const qreal y = mapPoint(QPointF(xRange_.minimum, 0)).y();
+                line.fill.lineTo(line.path.currentPosition().x(), y);
+                line.fill.lineTo(line.path.elementAt(0).x, y);
+            }
+            line.fill.closeSubpath();
+        }
+        rendered.append(std::move(line));
+    };
+    if (fillArea_) {
+        for (const auto& band : bands)
+            add(band.index, band.edge, band.baseline);
+    } else {
+        for (int i = 0; i < series().size(); ++i) {
+            const auto& item = series().at(i);
+            if (item.visible)
+                add(i, item.points, {});
+        }
+    }
+    painter.save();
+    painter.setClipRect(plot_);
+    painter.setRenderHint(QPainter::Antialiasing);
+    for (const auto& line : rendered) {
+        if (line.fill.isEmpty())
+            continue;
+        QColor fill = seriesColor(line.index);
+        fill.setAlphaF(T::chartFillOpacity());
+        if (gradient_) {
+            QLinearGradient ramp(plot_.topLeft(), plot_.bottomLeft());
+            ramp.setColorAt(0, fill);
+            fill.setAlphaF(0);
+            ramp.setColorAt(1, fill);
+            painter.fillPath(line.fill, ramp);
+        } else {
+            painter.fillPath(line.fill, fill);
+        }
+    }
+    for (const auto& line : rendered) {
+        const QColor ink = seriesColor(line.index);
+        if (!line.polyline.isEmpty()) {
+            painter.setPen(QPen(ink, T::stroke(FluentStroke::Thick), Qt::SolidLine, Qt::FlatCap, Qt::BevelJoin));
+            painter.drawPolyline(line.polyline);
+        } else {
+            painter.setPen(QPen(ink, T::stroke(FluentStroke::Thick), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter.drawPath(line.path);
+        }
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        for (const auto& point : line.markers)
+            painter.drawEllipse(point, space(S::Xxs), space(S::Xxs));
+        painter.setBrush(Qt::NoBrush);
+    }
+    painter.restore();
+}
+
+void FluentLineChart::paintChart(QPainter& painter)
+{
+    preparePlot(painter.device()->devicePixelRatioF());
+    if (plot_.isEmpty())
+        return;
+    painter.drawPixmap(cachedRect_.topLeft(), canvas_);
+    if (!dragging_ && tracking_ && plot_.contains(hover_))
+        paintHover(painter);
+}
+
+void FluentLineChart::paintHover(QPainter& painter) const
+{
+    const double x = FluentAxis::valueAt(xRange_, (hover_.x() - plot_.left()) / plot_.width());
+    QStringList lines{xAxis_.format(x)};
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(tokens().color(C::ChartCrosshair), T::stroke(FluentStroke::Thin), Qt::DashLine));
+    painter.drawLine(QPointF(hover_.x(), plot_.top()), QPointF(hover_.x(), plot_.bottom()));
+    for (int i = 0; i < series().size(); ++i) {
+        const auto& item = series().at(i);
+        if (!item.visible)
+            continue;
+        const int index = FluentChartMath::nearestX(item.points, x);
+        if (index < 0)
+            continue;
+        auto point = item.points.at(index);
+        if (point.x() < xRange_.minimum || point.x() > xRange_.maximum) {
+            const int inside = index + (point.x() < xRange_.minimum ? 1 : -1);
+            if (inside < 0 || inside >= item.points.size())
+                continue;
+            point = item.points.at(inside);
+            if (point.x() < xRange_.minimum || point.x() > xRange_.maximum)
+                continue;
+        }
+        painter.setBrush(tokens().color(C::NeutralBackground1));
+        painter.setPen(QPen(seriesColor(i), T::stroke(FluentStroke::Thick)));
+        const int radius = T::radius(FluentRadius::Medium);
+        painter.drawEllipse(mapPoint(QPointF(point.x(), markerY(i, point))), radius, radius);
+        lines.append(tr("%1: %2").arg(seriesLabel(i), yAxis_.format(point.y())));
+    }
+    painter.restore();
+    if (toolTipsEnabled() && lines.size() > 1)
+        paintToolTip(painter, chartRect(), hover_, lines);
+}
+
+bool FluentLineChart::onPlot(QPointF point) const
+{
+    return !isLoading() && hasPlotData() && plot_.contains(point);
+}
+
+void FluentLineChart::zoomAt(double position, double factor)
+{
+    double minimum = minimumZoomFraction;
+    if (xAxis_.scale == FluentAxis::Scale::Time)
+        minimum = qMax(minimum, 1 / (fullRange_.maximum - fullRange_.minimum));
+    setView(FluentChartMath::zoom(xRange_, fullRange_, position, factor, minimum));
+}
+
+void FluentLineChart::wheelEvent(QWheelEvent* event)
+{
+    const QPointF pos = event->posF();
+    if (!navigationEnabled_ || event->angleDelta().y() == 0 || !onPlot(pos)) {
+        event->ignore();
+        return;
+    }
+    zoomAt((pos.x() - plot_.left()) / plot_.width(), std::pow(zoomStep, -event->angleDelta().y() / 120.0));
+    event->accept();
+}
+
+void FluentLineChart::mousePressEvent(QMouseEvent* event)
+{
+    if (navigationEnabled_ && event->button() == Qt::LeftButton && onPlot(event->localPos())) {
+        dragRange_ = xRange_;
+        dragStart_ = event->localPos().x();
+        dragging_ = true;
+        setCursor(Qt::ClosedHandCursor);
+        update();
+        event->accept();
+        return;
+    }
+    FluentChartBase::mousePressEvent(event);
+}
+
+void FluentLineChart::mouseMoveEvent(QMouseEvent* event)
+{
+    hover_ = event->localPos();
+    tracking_ = onPlot(hover_);
+    if (dragging_ && plot_.width() > 0)
+        setView(FluentChartMath::pan(dragRange_, fullRange_, (dragStart_ - hover_.x()) / plot_.width()));
+    update();
+}
+
+void FluentLineChart::stopDrag()
+{
+    if (dragging_) {
+        dragging_ = false;
+        unsetCursor();
+        update();
+    }
+}
+
+void FluentLineChart::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton && dragging_) {
+        stopDrag();
+        event->accept();
+        return;
+    }
+    FluentChartBase::mouseReleaseEvent(event);
+}
+
+void FluentLineChart::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    if (navigationEnabled_ && event->button() == Qt::LeftButton && onPlot(event->localPos())) {
+        stopDrag();
+        resetView();
+        event->accept();
+        return;
+    }
+    FluentChartBase::mouseDoubleClickEvent(event);
+}
+
+void FluentLineChart::keyPressEvent(QKeyEvent* event)
+{
+    if (navigationEnabled_ && !isLoading() && hasPlotData()) {
+        switch (event->key()) {
+        case Qt::Key_Plus: case Qt::Key_Equal: zoomAt(0.5, 1 / zoomStep); return;
+        case Qt::Key_Minus: zoomAt(0.5, zoomStep); return;
+        case Qt::Key_Left: setView(FluentChartMath::pan(xRange_, fullRange_, -keyboardPan)); return;
+        case Qt::Key_Right: setView(FluentChartMath::pan(xRange_, fullRange_, keyboardPan)); return;
+        case Qt::Key_Home: resetView(); return;
+        }
+    }
+    FluentChartBase::keyPressEvent(event);
+}
+
+void FluentLineChart::leaveEvent(QEvent* event)
+{
+    tracking_ = false;
+    update();
+    FluentChartBase::leaveEvent(event);
+}
+
+void FluentLineChart::hideEvent(QHideEvent* event)
+{
+    tracking_ = false;
+    stopDrag();
+    FluentChartBase::hideEvent(event);
+}
+
+}} // namespace vizkit::fluent

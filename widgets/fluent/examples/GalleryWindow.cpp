@@ -508,7 +508,7 @@ bool GalleryWindow::captureTour(const QString& outputDirectory)
         return false;
     };
     static constexpr int fps = 12;
-    const int totalFrames = 21 * fps;
+    const int totalFrames = 36 * fps;
     int frame = 0;
     QPointer<FluentPopupSurface> popup;
     QEventLoop loop;
@@ -539,6 +539,13 @@ bool GalleryWindow::captureTour(const QString& outputDirectory)
         case 16 * fps: themeButtons_.at(1)->click(); break;
         case 17 * fps: openHome(); break;
         case 18 * fps: accent_->click(); break;
+        case 20 * fps: ready = showPage("line-chart"); break;
+        case 23 * fps: ready = showPage("realtime-chart"); break;
+        case 26 * fps: ready = showPage("area-chart"); break;
+        case 28 * fps: ready = showPage("bar-chart"); break;
+        case 30 * fps: ready = showPage("scatter-chart"); break;
+        case 32 * fps: ready = showPage("pie-chart"); break;
+        case 34 * fps: ready = showPage("sparkline"); break;
         }
         if (!ready) {
             loop.exit(1);
@@ -608,6 +615,9 @@ bool GalleryWindow::captureAll(const QString& outputDirectory)
     check(result && result->hasFocus(), "Back restores focus to the matching card");
     search_->setText(QStringLiteral("No such sample"));
     check(visibleCards_ == 0 && !firstResult_, "An unmatched search shows no cards");
+    search_->setText(QStringLiteral("timeseries"));
+    check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "line-chart") == 0,
+          "Search matches chart keywords");
     search_->clear();
     check(visibleCards_ == pages().size(), "Home lists every registered page");
     const auto normalSize = size();

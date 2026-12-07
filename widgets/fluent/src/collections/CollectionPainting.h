@@ -9,6 +9,7 @@ class QAbstractItemView;
 namespace vizkit { namespace fluent {
 class FluentControl;
 class FluentEmptyState;
+class FluentSparklineDelegate;
 class FluentToolTip;
 
 namespace detail {
@@ -43,6 +44,9 @@ public:
     qreal busyPhase = 0;
 
 private:
+    friend class ::vizkit::fluent::FluentSparklineDelegate;
+    void paintBackground(QPainter& painter, const QStyleOptionViewItem& options, const QModelIndex& index) const;
+    void paintFocus(QPainter& painter, const QStyleOptionViewItem& options) const;
     bool hasCheck(const QModelIndex& index) const;
     QRect contentRect(const QStyleOptionViewItem& options, const QModelIndex& index,
                       QPainter* painter = nullptr) const;

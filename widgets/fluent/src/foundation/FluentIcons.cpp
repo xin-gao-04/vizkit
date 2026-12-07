@@ -45,9 +45,10 @@ const char* const builtinNames[] = {
     "moon",
     "monitor",
     "navigationpane",
+    "chart",
 };
 static_assert(sizeof(builtinNames) / sizeof(builtinNames[0]) ==
-              static_cast<unsigned>(FluentIcons::Id::NavigationPane) + 1, "Icon names must match their IDs.");
+              static_cast<unsigned>(FluentIcons::Id::Chart) + 1, "Icon names must match their IDs.");
 
 QMap<QString, FluentIcons::Painter>& providers()
 {
@@ -256,6 +257,10 @@ QPainterPath iconPath(FluentIcons::Id icon)
     case Id::NavigationPane:
         path.addRoundedRect(QRectF(2.5, 4, 15, 12), 2, 2);
         lines(path, {{8, 4}, {8, 16}});
+        break;
+    case Id::Chart:
+        lines(path, {{3, 3.5}, {3, 16.5}, {17, 16.5}});
+        lines(path, {{6, 12.5}, {9.5, 8}, {12.5, 10}, {17, 4.5}});
         break;
     }
     return path;
