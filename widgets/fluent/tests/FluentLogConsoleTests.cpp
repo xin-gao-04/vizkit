@@ -8,7 +8,9 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QScrollBar>
+#include <QSemaphore>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTableView>
@@ -53,8 +55,11 @@ class FluentLogConsoleTests : public QObject
 private slots:
     void levelFilterAndColumns();
     void searchAndNavigation();
+    void replaceInteractiveSearch();
     void ringBuffer();
+    void resizeDuringEviction();
     void followLatest();
+    void destructionFromNotifications();
     void copyAndClear();
     void threadedAppend();
     void themePainting();
@@ -139,6 +144,58 @@ void FluentLogConsoleTests::searchAndNavigation()
     QCOMPARE(search->validation(), FluentValidation::Error);
     QCOMPARE(console.matchCount(), 0);
     QCOMPARE(console.model()->rowCount(), 4);
+
+    table(console)->setFixedWidth(180);
+    QApplication::processEvents();
+    auto* view = table(console);
+    view->horizontalScrollBar()->setValue(0);
+    const auto messageIndex = console.model()->index(0, static_cast<int>(Column::Message));
+    QVERIFY(!view->viewport()->rect().intersects(view->visualRect(messageIndex)));
+    console.setRegexEnabled(false);
+    console.setSearchText(QStringLiteral("read"));
+    QTest::keyClick(search, Qt::Key_F3);
+    QCOMPARE(console.currentMatch(), 1);
+    QVERIFY(view->viewport()->rect().intersects(view->visualRect(messageIndex)));
+    console.setColumnVisible(Column::Message, false);
+    QTest::keyClick(search, Qt::Key_F3, Qt::ShiftModifier);
+    QCOMPARE(console.currentMatch(), 3);
+    QVERIFY(view->viewport()->rect().intersects(view->visualRect(console.model()->index(1, 0))));
+}
+
+void FluentLogConsoleTests::replaceInteractiveSearch()
+{
+    FluentLogConsole console;
+    constexpr int count = 100000;
+    const QString repeated(256, QLatin1Char('a'));
+    const auto time = QDateTime::currentDateTime();
+    for (int i = 0; i < count; ++i)
+        console.append(Level::Info, source, repeated, time);
+    console.flushPending();
+    console.setRegexEnabled(true);
+    console.setFilterToMatches(true);
+    auto* search = console.findChild<FluentSearchBox*>();
+    QSignalSpy changed(&console, &FluentLogConsole::matchesChanged);
+
+    QTest::keyClicks(search, ".");
+    QCOMPARE(console.matchCount(), 0);
+    QTest::qWait(180);
+    QCOMPARE(console.matchCount(), 0);
+    search->selectAll();
+    QTest::keyClicks(search, "needle");
+    console.append(Level::Warn, source, QStringLiteral("needle needle"), time);
+    QTRY_COMPARE(console.matchCount(), 2);
+    QCOMPARE(console.model()->rowCount(), 1);
+    QCOMPARE(message(console, 0), QStringLiteral("needle needle"));
+    QCOMPARE(changed.size(), 1);
+
+    search->selectAll();
+    QTest::keyClicks(search, ".");
+    console.append(Level::Info, source, repeated, time);
+    QTRY_COMPARE_WITH_TIMEOUT(console.matchCount(), (count - 1) * repeated.size() + 13, 15000);
+    console.previousMatch();
+    QCOMPARE(console.currentMatch(), console.matchCount());
+    console.nextMatch();
+    QCOMPARE(console.currentMatch(), 1);
 }
 
 void FluentLogConsoleTests::ringBuffer()
@@ -179,6 +236,32 @@ void FluentLogConsoleTests::ringBuffer()
     QCOMPARE(message(console, 2), QStringLiteral("12"));
 }
 
+void FluentLogConsoleTests::resizeDuringEviction()
+{
+    FluentLogConsole console;
+    console.setCapacity(5);
+    for (int i = 0; i < 5; ++i)
+        console.append(Level::Info, source, QString::number(i));
+    console.flushPending();
+    bool requested = false;
+    connect(console.model(), &QAbstractItemModel::rowsRemoved, &console, [&] {
+        if (!requested) {
+            requested = true;
+            console.setCapacity(2);
+            QCOMPARE(console.capacity(), 5);
+        }
+    });
+    for (int i = 5; i < 9; ++i)
+        console.append(Level::Info, source, QString::number(i));
+    console.flushPending();
+    QVERIFY(requested);
+    QTRY_COMPARE(console.capacity(), 2);
+    QCOMPARE(console.entryCount(), 2);
+    QCOMPARE(console.model()->rowCount(), 2);
+    QCOMPARE(message(console, 0), QStringLiteral("7"));
+    QCOMPARE(message(console, 1), QStringLiteral("8"));
+}
+
 void FluentLogConsoleTests::followLatest()
 {
     FluentLogConsole console;
@@ -216,13 +299,65 @@ void FluentLogConsoleTests::followLatest()
     console.jumpToLatest();
     QVERIFY(console.isFollowingLatest());
     QCOMPARE(bar->value(), bar->maximum());
+
+    view->scrollToTop();
+    QVERIFY(!console.isFollowingLatest());
+    console.setSearchText(QStringLiteral("101"));
+    console.setFilterToMatches(true);
+    QCOMPARE(console.model()->rowCount(), 1);
+    QVERIFY(console.isFollowingLatest());
+    for (int i = 0; i < 40; ++i)
+        console.append(Level::Info, source, QStringLiteral("101"));
+    console.flushPending();
+    QVERIFY(bar->maximum() > 0);
+    QCOMPARE(bar->value(), bar->maximum());
+
+    view->scrollToTop();
+    QVERIFY(!console.isFollowingLatest());
+    console.setCapacity(1);
+    QCOMPARE(console.model()->rowCount(), 1);
+    QVERIFY(console.isFollowingLatest());
+    console.setCapacity(100);
+    for (int i = 0; i < 40; ++i)
+        console.append(Level::Info, source, QStringLiteral("101"));
+    console.flushPending();
+    QVERIFY(bar->maximum() > 0);
+    QCOMPARE(bar->value(), bar->maximum());
+}
+
+void FluentLogConsoleTests::destructionFromNotifications()
+{
+    QPointer<FluentLogConsole> clearing = new FluentLogConsole;
+    for (int i = 0; i < 100; ++i)
+        clearing->append(Level::Info, source, QStringLiteral("Ready"));
+    clearing->flushPending();
+    showConsole(*clearing);
+    table(*clearing)->scrollToTop();
+    QVERIFY(!clearing->isFollowingLatest());
+    connect(clearing.data(), &FluentLogConsole::followingLatestChanged, this, [clearing] {
+        delete clearing.data();
+    });
+    clearing->clear();
+    QVERIFY(clearing.isNull());
+
+    QPointer<FluentLogConsole> resizing = new FluentLogConsole;
+    resizing->append(Level::Info, source, QStringLiteral("Match"));
+    resizing->append(Level::Info, source, QStringLiteral("Other"));
+    resizing->flushPending();
+    resizing->setSearchText(QStringLiteral("match"));
+    QCOMPARE(resizing->matchCount(), 1);
+    connect(resizing.data(), &FluentLogConsole::matchesChanged, this, [resizing] {
+        delete resizing.data();
+    });
+    resizing->setCapacity(1);
+    QVERIFY(resizing.isNull());
 }
 
 void FluentLogConsoleTests::copyAndClear()
 {
     FluentLogConsole console;
     const QDateTime time(QDate(2026, 3, 18), QTime(12, 34, 56, 789), Qt::UTC);
-    console.append(Level::Info, source, QStringLiteral("Opened"), time);
+    console.append(Level::Info, QStringLiteral("local\tstorage\n"), QStringLiteral("Opened\r\nnew\tfile"), time);
     console.append(Level::Debug, source, QStringLiteral("Read"), time);
     console.append(Level::Error, source, QStringLiteral("Closed"), time);
     console.flushPending();
@@ -231,7 +366,7 @@ void FluentLogConsoleTests::copyAndClear()
     selection->select(console.model()->index(2, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
     selection->select(console.model()->index(0, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
     console.setColumnVisible(Column::Source, false);
-    const auto expected = QStringLiteral("2026-03-18 12:34:56.789\tInfo\tstorage\tOpened\n"
+    const auto expected = QStringLiteral("2026-03-18 12:34:56.789\tInfo\tlocal storage \tOpened  new file\n"
                                          "2026-03-18 12:34:56.789\tError\tstorage\tClosed");
     QCOMPARE(console.selectedText(), expected);
     QTest::keyClick(view, Qt::Key_C, Qt::ControlModifier);
@@ -252,21 +387,39 @@ void FluentLogConsoleTests::threadedAppend()
     QSignalSpy inserted(console.model(), &QAbstractItemModel::rowsInserted);
     constexpr int workerCount = 4;
     static constexpr int entriesPerWorker = 1000;
+    QSemaphore stoppedAtMidpoint;
+    QSemaphore resume;
+    const auto append = [&](int worker, int begin, int end) {
+        for (int i = begin; i < end; ++i)
+            console.append(Level::Info, source, QString::number(worker * entriesPerWorker + i));
+    };
     std::array<std::unique_ptr<QThread>, workerCount> workers;
     for (int worker = 0; worker < workerCount; ++worker) {
-        workers[worker].reset(QThread::create([&console, worker] {
-            for (int i = 0; i < entriesPerWorker; ++i)
-                console.append(Level::Info, source, QString::number(worker * entriesPerWorker + i));
+        workers[worker].reset(QThread::create([&, worker] {
+            append(worker, 0, entriesPerWorker / 2);
+            stoppedAtMidpoint.release();
+            resume.acquire();
+            append(worker, entriesPerWorker / 2, entriesPerWorker);
         }));
         workers[worker]->start();
     }
+    const bool allStarted = stoppedAtMidpoint.tryAcquire(workerCount, 2000);
+    const bool flushedWhileProducing = inserted.wait(2000);
+    resume.release(workerCount);
+    inserted.wait(2000);
     for (const auto& worker : workers)
         worker->wait();
     QTRY_COMPARE(console.entryCount(), workerCount * entriesPerWorker);
-    QCOMPARE(inserted.size(), 1);
-    QSet<QString> messages;
-    for (int row = 0; row < console.entryCount(); ++row)
-        messages.insert(message(console, row));
+    QVERIFY(allStarted);
+    QVERIFY(flushedWhileProducing);
+    QVERIFY(inserted.size() >= 2);
+    QSet<int> messages;
+    for (int row = 0; row < console.entryCount(); ++row) {
+        bool valid = false;
+        const int id = message(console, row).toInt(&valid);
+        QVERIFY(valid && id >= 0 && id < workerCount * entriesPerWorker);
+        messages.insert(id);
+    }
     QCOMPARE(messages.size(), workerCount * entriesPerWorker);
 }
 
@@ -274,20 +427,33 @@ void FluentLogConsoleTests::themePainting()
 {
     auto& theme = FluentTheme::instance();
     const auto mode = theme.mode();
-    FluentLogConsole console;
+    QWidget host;
+    QPalette fixed = host.palette();
+    fixed.setColor(QPalette::Window, Qt::white);
+    host.setPalette(fixed);
+    host.setAutoFillBackground(true);
+    FluentLogConsole console(&host);
     console.append(Level::Warn, source, QStringLiteral("Retry to sync"));
     console.flushPending();
     console.setSearchText(QStringLiteral("sync"));
     console.nextMatch();
-    showConsole(console);
+    host.resize(900, 420);
+    console.resize(host.size());
+    host.show();
+    QApplication::processEvents();
     theme.setMode(FluentTheme::Mode::Light);
     const auto light = console.grab().toImage();
     theme.setMode(FluentTheme::Mode::Dark);
     const auto dark = console.grab().toImage();
+    const auto darkBackground = theme.tokens().widgetPalette().color(QPalette::Window);
+    const auto hostBackground = host.palette().color(QPalette::Window);
+    const int toolbarY = table(console)->geometry().top() - 1;
     theme.setMode(mode);
     QVERIFY(!light.isNull());
     QVERIFY(!dark.isNull());
     QVERIFY(light != dark);
+    QCOMPARE(hostBackground, QColor(Qt::white));
+    QCOMPARE(dark.pixelColor(0, qRound(toolbarY * dark.devicePixelRatio())), darkBackground);
 }
 
 void FluentLogConsoleTests::performance_data()

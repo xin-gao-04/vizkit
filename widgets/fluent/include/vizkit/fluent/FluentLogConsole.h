@@ -24,7 +24,7 @@ public:
     ~FluentLogConsole() override;
 
     // Thread-safe while the console is alive. Stop producers before destroying it.
-    // All other methods are for the GUI thread. Batches publish every 16 ms.
+    // All other methods are for the GUI thread. Pending entries publish in batches after about 16 ms.
     void append(Level level, const QString& source, const QString& message,
                 const QDateTime& timestamp = QDateTime::currentDateTime());
     void flushPending();
@@ -64,7 +64,13 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    void drainPending(bool scheduled);
+    void scheduleSearch(int delay);
     void updateSearch(bool levelsChanged = false);
+    void startSearch(bool levelsChanged);
+    void processSearch();
+    void publishSearch();
+    void reconcileFollowing();
     void updateStatus();
     void setFollowingLatest(bool following);
     void navigateMatch(int direction);

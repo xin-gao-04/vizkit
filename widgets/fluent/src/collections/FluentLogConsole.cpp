@@ -10,9 +10,11 @@
 #include "CollectionPainting.h"
 #include <QApplication>
 #include <QClipboard>
+#include <QElapsedTimer>
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QMutex>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QScopedValueRollback>
 #include <QScrollBar>
@@ -24,7 +26,9 @@
 #include <QVBoxLayout>
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <deque>
+#include <iterator>
 #include <vector>
 
 namespace vizkit { namespace fluent {
@@ -64,10 +68,89 @@ struct Entry {
     QDateTime timestamp;
 };
 
-struct Match {
-    qint64 serial;
+struct MatchRange {
     int start;
     int length;
+};
+
+struct SearchQuery {
+    QString text;
+    QRegularExpression expression;
+    bool regex = false;
+    bool onlyMatches = false;
+
+    template<class Visitor>
+    void visit(const QString& message, Visitor visitor) const
+    {
+        if (text.isEmpty() || !expression.isValid())
+            return;
+        if (regex) {
+            auto results = expression.globalMatch(message);
+            while (results.hasNext()) {
+                const auto match = results.next();
+                if (!visitor(MatchRange{match.capturedStart(), match.capturedLength()}))
+                    break;
+            }
+        } else {
+            int start = 0;
+            while ((start = message.indexOf(text, start, Qt::CaseInsensitive)) != -1) {
+                if (!visitor(MatchRange{start, text.size()}))
+                    break;
+                start += text.size();
+            }
+        }
+    }
+};
+
+struct MatchedRow {
+    qint64 serial;
+    qint64 end; // Cumulative occurrence count through the end of this row.
+};
+
+struct MatchIndex {
+    std::deque<MatchedRow> rows;
+    qint64 first = 0;
+    qint64 active = -1;
+
+    qint64 end() const { return rows.empty() ? first : rows.back().end; }
+    qint64 count() const { return end() - first; }
+
+    void discardBefore(qint64 serial)
+    {
+        while (!rows.empty() && rows.front().serial < serial) {
+            first = rows.front().end;
+            rows.pop_front();
+        }
+        if (active < first)
+            active = -1;
+    }
+
+    std::deque<MatchedRow>::const_iterator find(qint64 serial) const
+    {
+        const auto row = std::lower_bound(rows.begin(), rows.end(), serial,
+            [](const MatchedRow& item, qint64 value) { return item.serial < value; });
+        return row != rows.end() && row->serial == serial ? row : rows.end();
+    }
+
+    int activeInRow(std::deque<MatchedRow>::const_iterator row) const
+    {
+        const qint64 start = row == rows.begin() ? first : std::prev(row)->end;
+        return active >= start && active < row->end ? static_cast<int>(active - start) : -1;
+    }
+
+    qint64 activeSerial() const
+    {
+        return std::upper_bound(rows.begin(), rows.end(), active,
+            [](qint64 value, const MatchedRow& row) { return value < row.end; })->serial;
+    }
+};
+
+struct SearchJob {
+    SearchQuery query;
+    MatchIndex matches;
+    std::deque<qint64> visible;
+    qint64 next = 0;
+    bool updateRows = false;
 };
 
 class LogModel final : public QAbstractTableModel
@@ -116,6 +199,8 @@ public:
         return static_cast<int>(std::lower_bound(visible_.begin(), visible_.end(), serial) - visible_.begin());
     }
 
+    qint64 firstSerial() const { return first_; }
+
     void append(std::deque<Entry>& batch)
     {
         const int count = static_cast<int>(batch.size());
@@ -126,7 +211,7 @@ public:
         for (auto& entry : batch) {
             const qint64 serial = first_ + entries.size();
             ++counts[number(entry.level)];
-            if (include(serial, entry))
+            if (include(serial, entry, query, matches))
                 added.push_back(serial);
             entries.push(std::move(entry));
         }
@@ -151,78 +236,77 @@ public:
         entries.discardOldest(count);
         first_ = first;
         visible_.erase(visible_.begin(), visible_.begin() + removedRows);
-        while (!matches.empty() && matches.front().serial < first) {
-            matches.pop_front();
-            activeMatch = qMax(-1, activeMatch - 1);
-        }
+        matches.discardBefore(first);
         if (removedRows)
             endRemoveRows();
     }
 
-    void rebuild(bool updateRows)
+    bool scan(SearchJob& job, bool sliced) const
     {
-        if (updateRows)
+        QElapsedTimer elapsed;
+        if (sliced)
+            elapsed.start();
+        job.matches.discardBefore(first_);
+        while (!job.visible.empty() && job.visible.front() < first_)
+            job.visible.pop_front();
+        job.next = qMax(job.next, first_);
+        const auto end = first_ + entries.size();
+        for (; job.next < end;) {
+            const auto serial = job.next++;
+            if (include(serial, entries.at(static_cast<int>(serial - first_)), job.query, job.matches) &&
+                job.updateRows)
+                job.visible.push_back(serial);
+            if (sliced && elapsed.hasExpired(4))
+                break;
+        }
+        return job.next == end;
+    }
+
+    void publish(SearchJob&& job)
+    {
+        if (job.updateRows)
             beginResetModel();
-        matches.clear();
-        activeMatch = -1;
-        if (!updateRows) {
-            for (const auto serial : visible_)
-                include(serial, entries.at(static_cast<int>(serial - first_)));
-            return;
+        query = std::move(job.query);
+        matches = std::move(job.matches);
+        if (job.updateRows) {
+            visible_.swap(job.visible);
+            endResetModel();
         }
-        visible_.clear();
-        for (int row = 0; row < entries.size(); ++row) {
-            if (include(first_ + row, entries.at(row)))
-                visible_.push_back(first_ + row);
-        }
-        endResetModel();
     }
 
     void clear()
     {
         beginResetModel();
+        first_ += entries.size();
         entries.clear();
         visible_.clear();
-        matches.clear();
+        matches = {};
         counts.fill(0);
-        activeMatch = -1;
-        first_ = 0;
         endResetModel();
     }
 
     FluentRingBuffer<Entry> entries{initialCapacity};
     std::array<int, levelKinds> counts{};
     std::array<bool, levelKinds> enabled{{true, true, true, true, true}};
-    QString query;
-    QRegularExpression expression;
-    bool regex = false;
-    bool onlyMatches = false;
-    std::deque<Match> matches;
-    int activeMatch = -1;
+    SearchQuery query;
+    MatchIndex matches;
 
 private:
-    bool include(qint64 serial, const Entry& entry)
+    bool include(qint64 serial, const Entry& entry, const SearchQuery& search, MatchIndex& index) const
     {
         if (!enabled[number(entry.level)])
             return false;
-        if (query.isEmpty() || (regex && !expression.isValid()))
+        if (search.text.isEmpty() || !search.expression.isValid())
             return true;
 
-        const auto before = matches.size();
-        if (regex) {
-            auto results = expression.globalMatch(entry.message);
-            while (results.hasNext()) {
-                const auto match = results.next();
-                matches.push_back({serial, match.capturedStart(), match.capturedLength()});
-            }
-        } else {
-            int start = 0;
-            while ((start = entry.message.indexOf(query, start, Qt::CaseInsensitive)) != -1) {
-                matches.push_back({serial, start, query.size()});
-                start += query.size();
-            }
-        }
-        return !onlyMatches || before != matches.size();
+        int count = 0;
+        search.visit(entry.message, [&](MatchRange) {
+            ++count;
+            return true;
+        });
+        if (count)
+            index.rows.push_back({serial, index.end() + count});
+        return !search.onlyMatches || count > 0;
     }
 
     QStringList columns_;
@@ -283,8 +367,8 @@ public:
         painter->setFont(font);
         painter->setPen(color(option.state.testFlag(QStyle::State_Enabled) ? ink : C::NeutralForegroundDisabled));
         const auto text = singleLine(index.data().toString());
-        if (index.column() == number(Column::Message) && !model_->matches.empty())
-            paintMessage(*painter, bounds, text, font, model_->serialAt(index.row()));
+        if (index.column() == number(Column::Message) && !model_->matches.rows.empty())
+            paintMessage(*painter, bounds, text, font, index.row());
         else
             painter->drawText(bounds, Qt::AlignLeft | Qt::AlignVCenter,
                               Draw::elide(QFontMetrics(font), text, bounds.width()));
@@ -295,50 +379,63 @@ public:
 
 private:
     void paintMessage(QPainter& painter, const QRect& bounds, const QString& text,
-                      const QFont& font, qint64 serial) const
+                      const QFont& font, int row) const
     {
         if (bounds.width() <= 0)
             return;
         const auto& matches = model_->matches;
-        const auto start = std::lower_bound(matches.begin(), matches.end(), serial,
-            [](const Match& match, qint64 value) { return match.serial < value; });
+        const auto matchedRow = matches.find(model_->serialAt(row));
         const QFontMetrics metrics(font);
-        if (start == matches.end() || start->serial != serial) {
+        if (matchedRow == matches.rows.end()) {
             painter.drawText(bounds, Qt::AlignVCenter | Qt::AlignLeft, Draw::elide(metrics, text, bounds.width()));
             return;
         }
 
-        const Match* active = model_->activeMatch >= 0 ? &matches[model_->activeMatch] : nullptr;
+        const auto& message = model_->entryAt(row).message;
+        const int active = matches.activeInRow(matchedRow);
         const QString ellipsis(QChar(0x2026));
         QString display = Draw::elide(metrics, text, bounds.width());
         int offset = 0;
         int prefix = 0;
-        if (active && active->serial == serial && display != text && active->start >= display.size() - 1) {
-            offset = active->start;
-            prefix = 1;
-            display = ellipsis + Draw::elide(metrics, text.mid(offset), bounds.width() - metrics.horizontalAdvance(ellipsis));
+        if (active >= 0 && display != text) {
+            int occurrence = 0;
+            model_->query.visit(message, [&](MatchRange match) {
+                if (occurrence++ != active)
+                    return true;
+                if (match.start >= display.size() - 1) {
+                    offset = match.start;
+                    prefix = 1;
+                    display = ellipsis + Draw::elide(metrics, text.mid(offset),
+                                                    bounds.width() - metrics.horizontalAdvance(ellipsis));
+                }
+                return false;
+            });
         }
         const int visibleEnd = offset + display.size() - prefix -
                                (display.size() - prefix < text.size() - offset ? 1 : 0);
         QVector<QTextLayout::FormatRange> ranges;
         QVector<QPair<int, QColor>> carets;
-        for (auto it = start; it != matches.end() && it->serial == serial && it->start <= visibleEnd; ++it) {
-            const bool current = &*it == active;
-            if (it->length == 0 && it->start >= offset) {
-                carets.append({it->start - offset + prefix, color(current ? C::BrandStroke1 : C::WarningStroke)});
-                continue;
+        int occurrence = 0;
+        model_->query.visit(message, [&](MatchRange match) {
+            if (match.start > visibleEnd)
+                return false;
+            const bool current = occurrence++ == active;
+            if (match.length == 0 && match.start >= offset) {
+                carets.append({match.start - offset + prefix, color(current ? C::BrandStroke1 : C::WarningStroke)});
+                return true;
             }
-            const int from = qMax(offset, it->start);
-            const int to = qMin(visibleEnd, it->start + it->length);
+            const int from = qMax(offset, match.start);
+            const int to = qMin(visibleEnd, match.start + match.length);
             if (to <= from)
-                continue;
+                return true;
             QTextLayout::FormatRange range;
             range.start = from - offset + prefix;
             range.length = to - from;
             range.format.setForeground(color(current ? C::NeutralForegroundOnBrand : C::WarningForeground));
             range.format.setBackground(color(current ? C::BrandBackground : C::WarningBackground));
             ranges.append(range);
-        }
+            return true;
+        });
         QTextLayout layout(display, font);
         layout.setFormats(ranges);
         layout.beginLayout();
@@ -367,6 +464,12 @@ struct FluentLogConsole::Private
     QMutex mutex;
     std::deque<Entry> pending;
     int pendingCapacity = initialCapacity;
+    bool flushScheduled = false;
+    QTimer* flushTimer;
+    QTimer* searchTimer;
+    std::unique_ptr<SearchJob> searchJob;
+    int pendingNavigation = 0;
+    int deferredCapacity = 0;
     LogModel* model;
     QTableView* view;
     FluentSearchBox* search;
@@ -412,9 +515,13 @@ FluentLogConsole::FluentLogConsole(QWidget* parent) : QWidget(parent), d_(new Pr
     view->setColumnWidth(number(Column::Level), T::minimumFieldWidth() / 2);
     view->setColumnWidth(number(Column::Source), T::minimumFieldWidth() - space(S::M));
     view->horizontalHeader()->setMinimumSectionSize(T::controlHeight(small));
-    connect(&FluentTheme::instance(), &FluentTheme::themeChanged, view, [view] {
+    setAutoFillBackground(true);
+    const auto applyTheme = [this, view] {
+        setPalette(tokens().widgetPalette());
         view->horizontalHeader()->viewport()->update();
-    });
+    };
+    connect(&FluentTheme::instance(), &FluentTheme::themeChanged, this, applyTheme);
+    applyTheme();
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -479,10 +586,10 @@ FluentLogConsole::FluentLogConsole(QWidget* parent) : QWidget(parent), d_(new Pr
 
     d_->search->installEventFilter(this);
     view->installEventFilter(this);
-    connect(d_->search, &FluentSearchBox::textChanged, this, [this] { updateSearch(); });
+    connect(d_->search, &FluentSearchBox::textChanged, this, [this] { scheduleSearch(120); });
     connect(d_->search, &FluentSearchBox::searchRequested, this, &FluentLogConsole::nextMatch);
-    connect(d_->regex, &FluentToggleButton::toggled, this, [this] { updateSearch(); });
-    connect(d_->matchesOnly, &FluentToggleButton::toggled, this, [this] { updateSearch(); });
+    connect(d_->regex, &FluentToggleButton::toggled, this, [this] { scheduleSearch(0); });
+    connect(d_->matchesOnly, &FluentToggleButton::toggled, this, [this] { scheduleSearch(0); });
     connect(d_->previous, &FluentButton::clicked, this, &FluentLogConsole::previousMatch);
     connect(d_->next, &FluentButton::clicked, this, &FluentLogConsole::nextMatch);
     connect(d_->latest, &FluentButton::clicked, this, &FluentLogConsole::jumpToLatest);
@@ -511,10 +618,14 @@ FluentLogConsole::FluentLogConsole(QWidget* parent) : QWidget(parent), d_(new Pr
         menu->popup(view->viewport()->mapToGlobal(pos));
     });
 
-    auto* timer = new QTimer(this);
-    timer->setTimerType(Qt::PreciseTimer);
-    connect(timer, &QTimer::timeout, this, &FluentLogConsole::flushPending);
-    timer->start(16);
+    d_->flushTimer = new QTimer(this);
+    d_->flushTimer->setSingleShot(true);
+    d_->flushTimer->setTimerType(Qt::PreciseTimer);
+    d_->flushTimer->setInterval(16);
+    connect(d_->flushTimer, &QTimer::timeout, this, [this] { drainPending(true); });
+    d_->searchTimer = new QTimer(this);
+    d_->searchTimer->setSingleShot(true);
+    connect(d_->searchTimer, &QTimer::timeout, this, &FluentLogConsole::processSearch);
     d_->followLabel->setText(tr("Following latest"));
     d_->latest->setEnabled(false);
     updateStatus();
@@ -528,13 +639,29 @@ void FluentLogConsole::append(Level level, const QString& source, const QString&
     if (static_cast<int>(d_->pending.size()) == d_->pendingCapacity)
         d_->pending.pop_front();
     d_->pending.push_back({level, source, message, timestamp});
+    if (!d_->flushScheduled) {
+        d_->flushScheduled = true;
+        QMetaObject::invokeMethod(this, [this] { d_->flushTimer->start(); }, Qt::QueuedConnection);
+    }
 }
 
 void FluentLogConsole::flushPending()
 {
+    drainPending(false);
+}
+
+void FluentLogConsole::drainPending(bool scheduled)
+{
+    if (d_->updatingView) {
+        if (scheduled)
+            d_->flushTimer->start();
+        return;
+    }
     std::deque<Entry> batch;
     {
         QMutexLocker lock(&d_->mutex);
+        if (scheduled)
+            d_->flushScheduled = false;
         if (d_->pending.empty())
             return;
         batch.swap(d_->pending);
@@ -543,14 +670,17 @@ void FluentLogConsole::flushPending()
         QScopedValueRollback<bool> update(d_->updatingView, true);
         const QPersistentModelIndex anchor = d_->model->index(d_->view->rowAt(0), 0);
         d_->model->append(batch);
-        if (d_->following)
+        if (d_->following) {
             d_->view->scrollToBottom();
-        else if (anchor.isValid())
-            d_->view->verticalScrollBar()->setValue(anchor.row());
-        else
-            d_->view->scrollToTop();
+        } else {
+            d_->view->doItemsLayout();
+            d_->view->verticalScrollBar()->setValue(anchor.isValid() ? anchor.row() : 0);
+        }
     }
-    updateStatus();
+    const QPointer<FluentLogConsole> alive(this);
+    reconcileFollowing();
+    if (alive)
+        updateStatus();
 }
 
 int FluentLogConsole::capacity() const { return d_->model->entries.capacity(); }
@@ -563,6 +693,19 @@ const QAbstractItemModel* FluentLogConsole::model() const { return d_->model; }
 void FluentLogConsole::setCapacity(int value)
 {
     value = qMax(1, value);
+    if (d_->updatingView) {
+        if (!d_->deferredCapacity) {
+            QMetaObject::invokeMethod(this, [this] {
+                const int requested = d_->deferredCapacity;
+                d_->deferredCapacity = 0;
+                if (requested)
+                    setCapacity(requested);
+            }, Qt::QueuedConnection);
+        }
+        d_->deferredCapacity = value;
+        return;
+    }
+    d_->deferredCapacity = 0;
     if (capacity() == value)
         return;
     {
@@ -574,17 +717,31 @@ void FluentLogConsole::setCapacity(int value)
     }
     {
         QScopedValueRollback<bool> update(d_->updatingView, true);
+        const QPersistentModelIndex anchor = d_->model->index(d_->view->rowAt(0), 0);
         d_->model->discard(qMax(0, entryCount() - value));
         d_->model->entries.setCapacity(value);
-        if (d_->following)
+        if (d_->following) {
             d_->view->scrollToBottom();
+        } else {
+            d_->view->doItemsLayout();
+            d_->view->verticalScrollBar()->setValue(anchor.isValid() ? anchor.row() : 0);
+        }
     }
-    updateStatus();
-    emit capacityChanged(value);
+    const QPointer<FluentLogConsole> alive(this);
+    reconcileFollowing();
+    if (alive)
+        updateStatus();
+    if (alive && capacity() == value)
+        emit capacityChanged(value);
 }
 
 void FluentLogConsole::setLevelVisible(Level level, bool visible)
 {
+    if (d_->updatingView) {
+        QMetaObject::invokeMethod(this, [this, level, visible] { setLevelVisible(level, visible); },
+                                  Qt::QueuedConnection);
+        return;
+    }
     const int i = number(level);
     if (d_->model->enabled[i] == visible)
         return;
@@ -601,32 +758,111 @@ void FluentLogConsole::setColumnVisible(Column column, bool visible)
     d_->view->setColumnHidden(number(column), !visible);
 }
 
-void FluentLogConsole::setSearchText(const QString& text) { d_->search->setText(text); }
-void FluentLogConsole::setRegexEnabled(bool enabled) { d_->regex->setChecked(enabled); }
-void FluentLogConsole::setFilterToMatches(bool enabled) { d_->matchesOnly->setChecked(enabled); }
-int FluentLogConsole::matchCount() const { return static_cast<int>(d_->model->matches.size()); }
-int FluentLogConsole::currentMatch() const { return d_->model->activeMatch + 1; }
+void FluentLogConsole::setSearchText(const QString& text)
+{
+    if (d_->search->text() == text)
+        return;
+    const QPointer<FluentLogConsole> alive(this);
+    d_->search->setText(text);
+    if (alive)
+        updateSearch();
+}
+
+void FluentLogConsole::setRegexEnabled(bool enabled)
+{
+    if (d_->regex->isChecked() == enabled)
+        return;
+    const QPointer<FluentLogConsole> alive(this);
+    d_->regex->setChecked(enabled);
+    if (alive)
+        updateSearch();
+}
+
+void FluentLogConsole::setFilterToMatches(bool enabled)
+{
+    if (d_->matchesOnly->isChecked() == enabled)
+        return;
+    const QPointer<FluentLogConsole> alive(this);
+    d_->matchesOnly->setChecked(enabled);
+    if (alive)
+        updateSearch();
+}
+
+int FluentLogConsole::matchCount() const
+{
+    return static_cast<int>(qMin<qint64>(d_->model->matches.count(), INT_MAX));
+}
+
+int FluentLogConsole::currentMatch() const
+{
+    const auto& matches = d_->model->matches;
+    return matches.active < 0 ? 0 :
+        static_cast<int>(qMin<qint64>(matches.active - matches.first + 1, INT_MAX));
+}
+
 bool FluentLogConsole::isFollowingLatest() const { return d_->following; }
+
+void FluentLogConsole::scheduleSearch(int delay)
+{
+    d_->searchJob.reset();
+    d_->pendingNavigation = 0;
+    d_->searchTimer->start(delay);
+}
+
+void FluentLogConsole::startSearch(bool levelsChanged)
+{
+    d_->searchJob.reset(new SearchJob);
+    auto& job = *d_->searchJob;
+    job.next = d_->model->firstSerial();
+    job.query.text = d_->search->text();
+    job.query.regex = d_->regex->isChecked();
+    job.query.onlyMatches = d_->matchesOnly->isChecked();
+    job.updateRows = levelsChanged || d_->model->query.onlyMatches || job.query.onlyMatches;
+    if (job.query.regex) {
+        job.query.expression = QRegularExpression(job.query.text, QRegularExpression::CaseInsensitiveOption);
+        if (job.query.expression.isValid())
+            job.query.expression.optimize();
+    }
+}
 
 void FluentLogConsole::updateSearch(bool levelsChanged)
 {
+    if (d_->updatingView) {
+        scheduleSearch(0);
+        return;
+    }
+    d_->searchTimer->stop();
+    startSearch(levelsChanged);
+    d_->model->scan(*d_->searchJob, false);
+    publishSearch();
+}
+
+void FluentLogConsole::processSearch()
+{
+    if (d_->updatingView) {
+        d_->searchTimer->start(16);
+        return;
+    }
+    if (!d_->searchJob)
+        startSearch(false);
+    if (d_->model->scan(*d_->searchJob, true))
+        publishSearch();
+    else
+        d_->searchTimer->start(0);
+}
+
+void FluentLogConsole::publishSearch()
+{
+    auto job = std::move(d_->searchJob);
     auto* model = d_->model;
-    const bool updateRows = levelsChanged || model->onlyMatches || d_->matchesOnly->isChecked();
-    model->query = d_->search->text();
-    model->regex = d_->regex->isChecked();
-    model->onlyMatches = d_->matchesOnly->isChecked();
-    model->expression = model->regex ? QRegularExpression(model->query, QRegularExpression::CaseInsensitiveOption)
-                                    : QRegularExpression();
-    const bool valid = model->expression.isValid();
-    if (model->regex && valid)
-        model->expression.optimize();
-    d_->search->setValidation(valid ? FluentValidation::None : FluentValidation::Error);
-    d_->search->setToolTip(valid ? QString() : tr("Invalid regular expression"));
-    if (updateRows) {
+    const bool valid = job->query.expression.isValid();
+    const int navigation = d_->pendingNavigation;
+    d_->pendingNavigation = 0;
+    if (job->updateRows) {
         QScopedValueRollback<bool> update(d_->updatingView, true);
         const int top = d_->view->rowAt(0);
         const qint64 anchor = top < 0 ? 0 : model->serialAt(top);
-        model->rebuild(true);
+        model->publish(std::move(*job));
         if (d_->following)
             d_->view->scrollToBottom();
         else {
@@ -634,10 +870,21 @@ void FluentLogConsole::updateSearch(bool levelsChanged)
             d_->view->verticalScrollBar()->setValue(model->rowFor(anchor));
         }
     } else {
-        model->rebuild(false);
+        model->publish(std::move(*job));
         d_->view->viewport()->update();
     }
-    updateStatus();
+    const QPointer<FluentLogConsole> alive(this);
+    d_->search->setToolTip(valid ? QString() : tr("Invalid regular expression"));
+    d_->search->setValidation(valid ? FluentValidation::None : FluentValidation::Error);
+    if (!alive)
+        return;
+    reconcileFollowing();
+    if (!alive)
+        return;
+    if (navigation && matchCount())
+        navigateMatch(navigation);
+    else
+        updateStatus();
 }
 
 void FluentLogConsole::updateStatus()
@@ -664,19 +911,45 @@ void FluentLogConsole::updateStatus()
 
 void FluentLogConsole::navigateMatch(int direction)
 {
-    const int total = matchCount();
-    if (total == 0)
+    if (d_->updatingView) {
+        QMetaObject::invokeMethod(this, [this, direction] { navigateMatch(direction); }, Qt::QueuedConnection);
         return;
-    auto* model = d_->model;
-    const int previous = model->activeMatch;
-    model->activeMatch = previous < 0 ? (direction > 0 ? 0 : total - 1)
-                                     : (previous + direction + total) % total;
-    const int row = model->rowFor(model->matches[model->activeMatch].serial);
-    const int column = d_->view->horizontalHeader()->logicalIndexAt(0);
-    if (column >= 0)
-        d_->view->scrollTo(model->index(row, column));
+    }
+    if (d_->searchTimer->isActive() || d_->searchJob) {
+        d_->pendingNavigation = direction;
+        d_->searchTimer->start(0);
+        return;
+    }
+    auto& matches = d_->model->matches;
+    if (!matches.count())
+        return;
+    const auto first = matches.first;
+    const auto last = matches.end() - 1;
+    matches.active = direction > 0
+        ? (matches.active < first || matches.active == last ? first : matches.active + 1)
+        : (matches.active <= first ? last : matches.active - 1);
+    const int row = d_->model->rowFor(matches.activeSerial());
+    int column = number(Column::Message);
+    if (!isColumnVisible(Column::Message)) {
+        const auto* header = d_->view->horizontalHeader();
+        column = -1;
+        for (int i = 0; i < header->count(); ++i) {
+            const int candidate = header->logicalIndex(i);
+            if (!header->isSectionHidden(candidate)) {
+                column = candidate;
+                break;
+            }
+        }
+    }
+    if (column >= 0) {
+        QScopedValueRollback<bool> update(d_->updatingView, true);
+        d_->view->scrollTo(d_->model->index(row, column));
+    }
     d_->view->viewport()->update();
-    updateStatus();
+    const QPointer<FluentLogConsole> alive(this);
+    reconcileFollowing();
+    if (alive)
+        updateStatus();
 }
 
 void FluentLogConsole::nextMatch() { navigateMatch(1); }
@@ -692,9 +965,18 @@ void FluentLogConsole::setFollowingLatest(bool following)
     emit followingLatestChanged(following);
 }
 
+void FluentLogConsole::reconcileFollowing()
+{
+    const auto* bar = d_->view->verticalScrollBar();
+    setFollowingLatest(bar->value() == bar->maximum());
+}
+
 void FluentLogConsole::jumpToLatest()
 {
-    d_->view->scrollToBottom();
+    {
+        QScopedValueRollback<bool> update(d_->updatingView, true);
+        d_->view->scrollToBottom();
+    }
     setFollowingLatest(true);
 }
 
@@ -707,7 +989,7 @@ QString FluentLogConsole::selectedText() const
     for (const auto& index : rows) {
         const auto& entry = d_->model->entryAt(index.row());
         lines.append(QStringLiteral("%1\t%2\t%3\t%4").arg(entry.timestamp.toString(QLatin1String(timestampFormat)),
-                     levelName(number(entry.level)), entry.source, entry.message));
+                     levelName(number(entry.level)), singleLine(entry.source), singleLine(entry.message)));
     }
     return lines.join(QLatin1Char('\n'));
 }
@@ -721,6 +1003,10 @@ void FluentLogConsole::copySelection()
 
 void FluentLogConsole::clear()
 {
+    if (d_->updatingView) {
+        QMetaObject::invokeMethod(this, &FluentLogConsole::clear, Qt::QueuedConnection);
+        return;
+    }
     {
         QMutexLocker lock(&d_->mutex);
         d_->pending.clear();
@@ -730,8 +1016,10 @@ void FluentLogConsole::clear()
         d_->model->clear();
         d_->view->scrollToBottom();
     }
+    const QPointer<FluentLogConsole> alive(this);
     setFollowingLatest(true);
-    updateStatus();
+    if (alive)
+        updateStatus();
 }
 
 bool FluentLogConsole::eventFilter(QObject* watched, QEvent* event)
