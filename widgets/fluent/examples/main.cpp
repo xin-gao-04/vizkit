@@ -1,3 +1,4 @@
+#include "GalleryChinese.h"
 #include "GalleryWindow.h"
 #include "OffscreenPlatform.h"
 
@@ -16,6 +17,8 @@ int main(int argc, char* argv[])
     QApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
     QApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
     QApplication app(argc, argv);
+    gallery::GalleryChinese chinese;
+    app.installTranslator(&chinese);
     QCoreApplication::setApplicationName(QStringLiteral("VizKitFluentGallery"));
     QCommandLineParser arguments;
     arguments.addHelpOption();

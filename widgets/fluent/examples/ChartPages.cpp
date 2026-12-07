@@ -35,22 +35,22 @@ FluentChartModel* sensorModel(FluentLineChart* chart)
 
 void lineCharts(QVBoxLayout* page)
 {
-    auto* samples = samplePanel(page, "Studio sensor readings",
-        "Scroll to zoom. Drag to pan. Double-click or press Home to reset. Tab to a legend item and press Space to toggle it.");
+    auto* samples = samplePanel(page, QStringLiteral("工作室传感器读数"),
+        QStringLiteral("滚轮缩放，拖动平移。双击或按 Home 复位。按 Tab 选中图例，再按空格键切换对应曲线。"));
     auto* trend = new FluentLineChart;
-    trend->setTitle(QStringLiteral("Indoor temperature"));
-    trend->setSubtitle(QStringLiteral("100,000 samples per sensor · UTC"));
+    trend->setTitle(QStringLiteral("室内温度"));
+    trend->setSubtitle(QStringLiteral("每个传感器 100,000 个采样点 · UTC"));
     trend->setXAxis({FluentAxis::Scale::Time, {}, -1});
     trend->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("°C"), 1});
     trend->setModel(sensorModel(trend));
     trend->setMinimumHeight(286);
     samples->addWidget(trend);
 
-    auto* statePanel = samplePanel(page, "Plot styles and states");
+    auto* statePanel = samplePanel(page, QStringLiteral("绘图样式与状态"));
     auto* row = new QHBoxLayout;
     statePanel->addLayout(row);
     auto* step = new FluentLineChart;
-    step->setTitle(QStringLiteral("Thermostat settings"));
+    step->setTitle(QStringLiteral("温控设置"));
     step->setInterpolation(FluentLineChart::Interpolation::Step);
     step->setMarkersVisible(true);
     step->setLegendPosition(FluentChartBase::LegendPosition::Top);
@@ -60,35 +60,35 @@ void lineCharts(QVBoxLayout* page)
     row->addWidget(step, 1);
     auto* empty = new FluentLineChart;
     empty->setTitle(QStringLiteral("North studio"));
-    empty->emptyState()->setDescription(QStringLiteral("Waiting for the first reading."));
+    empty->emptyState()->setDescription(QStringLiteral("等待首个读数。"));
     row->addWidget(empty, 1);
     auto* loading = new FluentLineChart;
     loading->setTitle(QStringLiteral("South studio"));
-    loading->setSubtitle(QStringLiteral("Loading sensor history"));
+    loading->setSubtitle(QStringLiteral("正在加载传感器历史数据"));
     loading->setLoading(true);
     row->addWidget(loading, 1);
 }
 
 void realtimeCharts(QVBoxLayout* page)
 {
-    auto* samples = samplePanel(page, "Render workstation",
-        "Choose an input rate or pause the view. Samples keep arriving while the view is paused.");
+    auto* samples = samplePanel(page, QStringLiteral("渲染工作站"),
+        QStringLiteral("选择采样频率，或暂停画面。暂停期间仍会接收采样数据。"));
     auto* view = new FluentRealtimeChart;
-    view->setTitle(QStringLiteral("Resource load"));
-    view->setSubtitle(QStringLiteral("Trailing 30 seconds · UTC"));
+    view->setTitle(QStringLiteral("资源负载"));
+    view->setSubtitle(QStringLiteral("最近 30 秒 · UTC"));
     view->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("%"), 0});
     view->setSeriesNames({QStringLiteral("CPU"), QStringLiteral("Memory")});
     view->setMinimumHeight(300);
 
     auto* controls = new QHBoxLayout;
-    auto* rateLabel = new FluentLabel(QStringLiteral("Sample rate"));
+    auto* rateLabel = new FluentLabel(QStringLiteral("采样频率"));
     auto* rate = new FluentComboBox;
-    rate->setAccessibleName(QStringLiteral("Sample rate"));
+    rate->setAccessibleName(QStringLiteral("采样频率"));
     rate->setItems({QStringLiteral("1 Hz"), QStringLiteral("5 Hz"), QStringLiteral("10 Hz"),
                     QStringLiteral("30 Hz"), QStringLiteral("60 Hz")});
     rate->setCurrentIndex(3);
-    auto* pause = new FluentToggleButton(QStringLiteral("Pause"));
-    auto* hover = new FluentCheckBox(QStringLiteral("Pause on hover"));
+    auto* pause = new FluentToggleButton(QStringLiteral("暂停"));
+    auto* hover = new FluentCheckBox(QStringLiteral("悬停时暂停"));
     controls->addWidget(rateLabel);
     controls->addWidget(rate);
     controls->addWidget(pause);
@@ -97,11 +97,11 @@ void realtimeCharts(QVBoxLayout* page)
     samples->addLayout(controls);
     samples->addWidget(view);
 
-    auto* metrics = new FluentLabel(QStringLiteral("Measuring frame rate…"));
+    auto* metrics = new FluentLabel(QStringLiteral("正在测量帧率…"));
     metrics->setTextStyle(FluentTextStyle::Caption1);
     const auto refreshMetrics = [view, metrics] {
         const auto measured = view->metrics();
-        metrics->setText(QStringLiteral("%1 frames/s   ·   %2 points/s   ·   %3 ms average paint")
+        metrics->setText(QStringLiteral("%1 fps · %2 点/秒 · 平均绘制耗时 %3 ms")
                          .arg(measured.framesPerSecond, 0, 'f', 1)
                          .arg(measured.pushesPerSecond, 0, 'f', 1)
                          .arg(measured.averagePaintMs, 0, 'f', 2));
@@ -110,7 +110,7 @@ void realtimeCharts(QVBoxLayout* page)
     QObject::connect(view, &FluentRealtimeChart::metricsChanged, metrics, refreshMetrics);
     QObject::connect(pause, &FluentToggleButton::toggled, view, [view, pause](bool paused) {
         view->setPaused(paused);
-        pause->setText(paused ? QStringLiteral("Resume") : QStringLiteral("Pause"));
+        pause->setText(paused ? QStringLiteral("继续") : QStringLiteral("暂停"));
     });
     QObject::connect(hover, &FluentCheckBox::toggled, view, &FluentRealtimeChart::setPauseOnHover);
 
@@ -141,19 +141,19 @@ void realtimeCharts(QVBoxLayout* page)
 
 void areaCharts(QVBoxLayout* page)
 {
-    auto* panel = samplePanel(page, "Studio energy", "Compare usage by source, then stack the same readings to see total demand.");
+    auto* panel = samplePanel(page, QStringLiteral("工作室能耗"), QStringLiteral("比较各项能耗，再通过堆叠查看总能耗。"));
     auto* row = new QHBoxLayout;
     panel->addLayout(row);
     for (const bool stacked : {false, true}) {
         auto* view = new FluentAreaChart;
-        view->setTitle(stacked ? QStringLiteral("Total usage by hour") : QStringLiteral("Usage by source"));
+        view->setTitle(stacked ? QStringLiteral("每小时总能耗") : QStringLiteral("各项能耗"));
         view->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("kWh"), 0});
         view->setXAxis({FluentAxis::Scale::Numeric, QStringLiteral("h"), 0});
         view->setGradientEnabled(!stacked);
         view->setStacked(stacked);
         view->setMinimumHeight(324);
         auto* source = new QStandardItemModel(8, 3, view);
-        source->setHorizontalHeaderLabels({QStringLiteral("Hour"), QStringLiteral("Lighting"), QStringLiteral("Cooling")});
+        source->setHorizontalHeaderLabels({QStringLiteral("小时"), QStringLiteral("Lighting"), QStringLiteral("Cooling")});
         const int lighting[] = {5, 8, 14, 13, 11, 13, 12, 8};
         const int cooling[] = {4, 6, 8, 11, 15, 13, 10, 7};
         for (int i = 0; i < source->rowCount(); ++i) {
@@ -170,13 +170,13 @@ void areaCharts(QVBoxLayout* page)
 
 void barCharts(QVBoxLayout* page)
 {
-    auto* panel = samplePanel(page, "Regional bookings", "Grouped columns compare regions. Stacked bars show bookings and cancellations on either side of zero.");
+    auto* panel = samplePanel(page, QStringLiteral("各地区预约"), QStringLiteral("用分组柱状图比较各地区。堆叠条形图在零线两侧分别显示预约和取消数量。"));
     auto* row = new QHBoxLayout;
     panel->addLayout(row);
     for (const bool horizontal : {false, true}) {
         auto* view = new FluentBarChart;
-        view->setTitle(horizontal ? QStringLiteral("Weekly booking activity") : QStringLiteral("Weekly bookings"));
-        view->setCategories({QStringLiteral("Week 1"), QStringLiteral("Week 2"), QStringLiteral("Week 3"), QStringLiteral("Week 4")});
+        view->setTitle(horizontal ? QStringLiteral("每周预约与取消") : QStringLiteral("每周预约量"));
+        view->setCategories({QStringLiteral("第 1 周"), QStringLiteral("第 2 周"), QStringLiteral("第 3 周"), QStringLiteral("第 4 周")});
         view->setMinimumHeight(324);
         view->setValueLabelsVisible(true);
         auto* model = new FluentChartModel(view);
@@ -196,12 +196,12 @@ void barCharts(QVBoxLayout* page)
 
 void scatterCharts(QVBoxLayout* page)
 {
-    auto* panel = samplePanel(page, "Studio climate", "Each dot is a sensor reading. In the bubble view, larger circles mark more people in the studio.");
+    auto* panel = samplePanel(page, QStringLiteral("工作室温湿度"), QStringLiteral("每个点代表一次传感器读数。气泡越大，表示工作室里的人越多。"));
     auto* row = new QHBoxLayout;
     panel->addLayout(row);
     for (const bool bubbles : {false, true}) {
         auto* view = new FluentScatterChart;
-        view->setTitle(bubbles ? QStringLiteral("Readings by occupancy") : QStringLiteral("Temperature and humidity"));
+        view->setTitle(bubbles ? QStringLiteral("温湿度与在场人数") : QStringLiteral("温度与湿度"));
         view->setXAxis({FluentAxis::Scale::Numeric, QStringLiteral("°C"), 0});
         view->setYAxis({FluentAxis::Scale::Numeric, QStringLiteral("% RH"), 0});
         view->setMinimumHeight(324);
@@ -226,18 +226,18 @@ void scatterCharts(QVBoxLayout* page)
 
 void pieCharts(QVBoxLayout* page)
 {
-    auto* panel = samplePanel(page, "Studio visits", "Hover a slice for its count. Toggle a legend item to see the share among the remaining studios.");
+    auto* panel = samplePanel(page, QStringLiteral("工作室到访量"), QStringLiteral("悬停在扇区上查看数量。切换图例项，查看剩余工作室各自的占比。"));
     auto* row = new QHBoxLayout;
     panel->addLayout(row);
     for (const bool donut : {false, true}) {
         auto* view = new FluentPieChart;
-        view->setTitle(donut ? QStringLiteral("Visits by studio") : QStringLiteral("Share of visits"));
+        view->setTitle(donut ? QStringLiteral("各工作室到访量") : QStringLiteral("到访量占比"));
         view->setMinimumHeight(324);
         view->setLabelsVisible(true);
         if (donut) {
             view->setInnerRadiusRatio(0.55);
             // A fixed period label stays meaningful when the legend filters slices.
-            view->setCenterText(QStringLiteral("June"));
+            view->setCenterText(QStringLiteral("6 月"));
         }
         auto* model = new FluentChartModel(view);
         model->setSeries({{QStringLiteral("East"), {{0, 208}}}, {QStringLiteral("North"), {{0, 136}}},
@@ -249,7 +249,7 @@ void pieCharts(QVBoxLayout* page)
 
 void sparklines(QVBoxLayout* page)
 {
-    auto* samples = samplePanel(page, "Studio visits", "Compare recent activity in a compact card or table cell.");
+    auto* samples = samplePanel(page, QStringLiteral("工作室到访量"), QStringLiteral("在紧凑的卡片或表格单元格中比较近期变化。"));
     auto* row = new QHBoxLayout;
     samples->addLayout(row);
     const QVector<double> visits{8, 12, 11, 19, 14, 10, 16, 22, 20, 24, 15, 22};
@@ -261,7 +261,7 @@ void sparklines(QVBoxLayout* page)
         const auto name = QString::fromLatin1(names[i]);
         layout->addWidget(new FluentLabel(name));
         auto* spark = new FluentSparkline;
-        spark->setAccessibleName(QStringLiteral("Studio visits, %1 sparkline").arg(name));
+        spark->setAccessibleName(QStringLiteral("工作室到访量，%1 Sparkline").arg(name));
         spark->setAppearance({static_cast<FluentSparkline::Variant>(i), i, true, i == 0});
         spark->setValues(visits);
         layout->addWidget(spark);
@@ -271,11 +271,11 @@ void sparklines(QVBoxLayout* page)
 
     auto* table = new FluentDataGrid;
     auto* model = new QStandardItemModel(table);
-    model->setHorizontalHeaderLabels({QStringLiteral("Studio"), QStringLiteral("Recent trend"),
-                                      QStringLiteral("Latest visits")});
+    model->setHorizontalHeaderLabels({QStringLiteral("工作室"), QStringLiteral("近期趋势"),
+                                      QStringLiteral("最新到访量")});
     const auto appendRow = [model](const QString& studio, const QVariantList& values) {
         const auto latest = QString::number(values.last().toInt());
-        auto* trend = new QStandardItem(QStringLiteral("Latest: %1").arg(latest));
+        auto* trend = new QStandardItem(QStringLiteral("最新值 %1").arg(latest));
         trend->setData(values, SparklineValuesRole);
         trend->setEditable(false);
         model->appendRow({new QStandardItem(studio), trend, new QStandardItem(latest)});
@@ -295,19 +295,19 @@ void sparklines(QVBoxLayout* page)
 QVector<GalleryPage> chartPages()
 {
     return {
-        {"line-chart", "Charts", "Line / Trend", "Compare dense time series and explore a smaller range.",
+        {"line-chart", "Charts", "Line / Trend", "比较密集的时间序列，并放大查看局部区间。",
             Id::Chart, lineCharts, "FluentLineChart timeseries zoom step crosshair"},
-        {"realtime-chart", "Charts", "Realtime Trend", "Plot incoming samples and inspect real paint rates.",
+        {"realtime-chart", "Charts", "Realtime Trend", "绘制实时采样数据，查看实际绘制帧率。",
             Id::Chart, realtimeCharts, "FluentRealtimeChart streaming telemetry fps ring buffer"},
-        {"area-chart", "Charts", "Area", "Shade lines and stack series to show a total.",
+        {"area-chart", "Charts", "Area", "填充曲线下方区域，并通过堆叠查看各序列的总量。",
             Id::Chart, areaCharts, "FluentAreaChart gradient stacked FluentChartModelAdapter"},
-        {"bar-chart", "Charts", "Bar / Column", "Compare categories with grouped columns or stacked bars.",
+        {"bar-chart", "Charts", "Bar / Column", "用分组柱状图或堆叠条形图比较各类别。",
             Id::Chart, barCharts, "FluentBarChart categorical horizontal grouped stacked"},
-        {"scatter-chart", "Charts", "Scatter", "Compare pairs of values or encode a third measure with bubble size.",
+        {"scatter-chart", "Charts", "Scatter", "比较两项数值，也可用气泡大小表示第三项指标。",
             Id::Chart, scatterCharts, "FluentScatterChart XY bubble correlation"},
-        {"pie-chart", "Charts", "Pie / Donut", "Show each category's share and explore individual slices.",
+        {"pie-chart", "Charts", "Pie / Donut", "展示各类别的占比，并查看各个扇区的详情。",
             Id::Chart, pieCharts, "FluentPieChart donut doughnut series shares"},
-        {"sparkline", "Charts", "Sparkline", "Show a small trend in a card or DataGrid cell.",
+        {"sparkline", "Charts", "Sparkline", "在卡片或 DataGrid 单元格中显示小型趋势图。",
             Id::Chart, sparklines, "FluentSparkline FluentSparklineDelegate microchart"}
     };
 }

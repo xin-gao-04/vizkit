@@ -1,4 +1,5 @@
 #include "GalleryWindow.h"
+#include "GalleryChinese.h"
 
 #include <vizkit/fluent/Fluent.h>
 
@@ -147,8 +148,8 @@ public:
         auto* copy = new QVBoxLayout;
         copy->setSpacing(6);
         copy->addStretch();
-        copy->addWidget(label(tr("Fluent Gallery"), Text::Title1));
-        copy->addWidget(label(tr("Browse desktop controls or press Ctrl+F to find one."), Text::Body2,
+        copy->addWidget(label(QStringLiteral("Fluent 控件库"), Text::Title1));
+        copy->addWidget(label(QStringLiteral("浏览桌面控件，或按 Ctrl+F 查找。"), Text::Body2,
                               FluentLabel::Tone::Secondary));
         copy->addStretch();
         layout->addLayout(copy, 4);
@@ -220,7 +221,7 @@ bool nonBlank(const QImage& image)
 GalleryWindow::GalleryWindow(QWidget* parent)
     : QWidget(parent), search_(new FluentSearchBox(this))
 {
-    setWindowTitle(tr("VizKit Fluent Gallery"));
+    setWindowTitle(QStringLiteral("VizKit Fluent 控件库"));
     setMinimumSize(880, 580);
     resize(1180, 840);
     setAutoFillBackground(true);
@@ -237,11 +238,11 @@ GalleryWindow::GalleryWindow(QWidget* parent)
     mark->setStatus(FluentStatus::Brand);
     mark->setControlSize(FluentSize::Small);
     bar->addWidget(mark);
-    bar->addWidget(label(tr("VizKit Fluent Gallery"), Text::Body1Strong));
+    bar->addWidget(label(QStringLiteral("VizKit Fluent 控件库"), Text::Body1Strong));
     bar->addStretch();
-    search_->setPlaceholderText(tr("Find a component"));
-    search_->setAccessibleName(tr("Find a component"));
-    search_->setAccessibleDescription(tr("Type to filter. Press Enter to open the first result."));
+    search_->setPlaceholderText(QStringLiteral("搜索控件"));
+    search_->setAccessibleName(QStringLiteral("搜索控件"));
+    search_->setAccessibleDescription(QStringLiteral("输入文字筛选控件，按 Enter 打开首个结果。"));
     search_->setObjectName(QStringLiteral("gallery-search"));
     search_->setMaximumWidth(400);
     bar->addWidget(search_, 1);
@@ -264,7 +265,7 @@ GalleryWindow::GalleryWindow(QWidget* parent)
     accent_ = new FluentButton(tr("Accent"), this);
     accent_->setIconName(FluentIcons::name(Id::Palette));
     accent_->setAppearance(FluentButton::Appearance::Outline);
-    accent_->setAccessibleDescription(tr("Cycle between blue, violet, and teal"));
+    accent_->setAccessibleDescription(QStringLiteral("在蓝色、紫色和青绿色之间切换"));
     connect(accent_, &FluentButton::clicked, this, &GalleryWindow::cycleAccent);
     bar->addSpacing(space(S::Xs));
     bar->addWidget(accent_);
@@ -274,18 +275,18 @@ GalleryWindow::GalleryWindow(QWidget* parent)
     scroll_ = scroller(navigation_);
     scroll_->viewport()->installEventFilter(this);
     main->addWidget(navigation_, 1);
-    navigation_->addItem(tr("Home"), FluentIcons::name(Id::Home), scroll_);
-    navigation_->addHeader(tr("Components"));
+    navigation_->addItem(QStringLiteral("首页"), FluentIcons::name(Id::Home), scroll_);
+    navigation_->addHeader(QStringLiteral("控件"));
     for (const auto& category : categories())
-        navigation_->addItem(tr(category.name), FluentIcons::name(category.icon));
-    const int settings = navigation_->addFooterItem(tr("Settings"), FluentIcons::name(Id::Settings));
+        navigation_->addItem(GalleryChinese::caption(category.name), FluentIcons::name(category.icon));
+    const int settings = navigation_->addFooterItem(QStringLiteral("设置"), FluentIcons::name(Id::Settings));
     connect(navigation_, &FluentNavigationView::itemInvoked, this, [this, settings](int index) {
         const QSignalBlocker blocker(search_);
         search_->clear();
         if (index == settings)
             openSettings();
         else
-            openHome(index == 0 ? QString() : QString::fromLatin1(categories().at(index - 1).name));
+            openHome(index == 0 ? QString() : QString::fromUtf8(categories().at(index - 1).name));
     });
     connect(search_, &FluentSearchBox::textChanged, this, [this] { openHome(); });
     connect(search_, &FluentSearchBox::searchRequested, this, [this](const QString& query) {
@@ -385,7 +386,7 @@ void GalleryWindow::reflowTiles()
 void GalleryWindow::selectNavigation(const QString& category)
 {
     for (int i = 0; i < categories().size(); ++i) {
-        if (category == QLatin1String(categories().at(i).name)) {
+        if (category == QString::fromUtf8(categories().at(i).name)) {
             navigation_->setCurrentIndex(i + 1);
             return;
         }
@@ -402,24 +403,28 @@ void GalleryWindow::openHome(const QString& category)
     if (category.isEmpty() && query.isEmpty()) {
         layout->addWidget(new GalleryBanner);
     } else {
-        layout->addWidget(label(query.isEmpty() ? category : tr("Search results"), Text::Title1));
+        const auto heading = query.isEmpty() ? GalleryChinese::caption(category.toUtf8().constData())
+                                             : QStringLiteral("搜索结果");
+        layout->addWidget(label(heading, Text::Title1));
     }
     visibleCards_ = 0;
     for (const auto& group : categories()) {
-        const auto groupName = QString::fromLatin1(group.name);
-        if (!category.isEmpty() && category != groupName)
+        const auto groupKey = QString::fromUtf8(group.name);
+        if (!category.isEmpty() && category != groupKey)
             continue;
+        const auto groupName = GalleryChinese::caption(group.name);
         auto* grid = new QGridLayout;
         grid->setSpacing(space(S::Mn));
         int count = 0;
         for (const auto& page : pages()) {
-            if (qstrcmp(page.category, group.name) != 0)
+            if (QString::fromUtf8(page.category) != groupKey)
                 continue;
-            const auto pageName = QString::fromLatin1(page.name);
-            const auto description = QString::fromLatin1(page.description);
+            const auto pageName = QString::fromUtf8(page.name);
+            const auto description = GalleryChinese::caption(page.description);
             if (!query.isEmpty() && !pageName.contains(query, Qt::CaseInsensitive) &&
                 !description.contains(query, Qt::CaseInsensitive) && !groupName.contains(query, Qt::CaseInsensitive) &&
-                !QString::fromLatin1(page.keywords).contains(query, Qt::CaseInsensitive)) {
+                !groupKey.contains(query, Qt::CaseInsensitive) &&
+                !QString::fromUtf8(page.keywords).contains(query, Qt::CaseInsensitive)) {
                 continue;
             }
             auto* card = new GalleryTile(pageName, description, page.icon);
@@ -432,7 +437,7 @@ void GalleryWindow::openHome(const QString& category)
             ++count;
         }
         if (count) {
-            if (category != groupName)
+            if (category != groupKey)
                 layout->addWidget(label(groupName, Text::Subtitle1));
             layout->addLayout(grid);
             tileGrids_.append(grid);
@@ -442,7 +447,7 @@ void GalleryWindow::openHome(const QString& category)
         }
     }
     if (!visibleCards_)
-        layout->addWidget(label(tr("No matching components."), Text::Body1, FluentLabel::Tone::Secondary));
+        layout->addWidget(label(QStringLiteral("找不到匹配的控件。"), Text::Body1, FluentLabel::Tone::Secondary));
     layout->addStretch();
     reflowTiles();
     layout->activate();
@@ -450,14 +455,15 @@ void GalleryWindow::openHome(const QString& category)
 
 void GalleryWindow::openPage(const GalleryPage& page, bool keyboard)
 {
-    const auto category = QString::fromLatin1(page.category);
+    const auto category = QString::fromUtf8(page.category);
     selectNavigation(category);
     auto* layout = replaceContent();
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    auto* back = new FluentButton(QString(category).replace(QLatin1Char('&'), QStringLiteral("&&")));
+    const auto backText = QStringLiteral("返回%1").arg(GalleryChinese::caption(page.category));
+    auto* back = new FluentButton(QString(backText).replace(QLatin1Char('&'), QStringLiteral("&&")));
     back->setIconName(FluentIcons::name(Id::ArrowLeft));
     back->setAppearance(FluentButton::Appearance::Subtle);
-    back->setAccessibleName(tr("Back to %1").arg(category));
+    back->setAccessibleName(backText);
     layout->addWidget(back, 0, Qt::AlignLeft);
     const auto id = QString::fromLatin1(page.id);
     connect(back, &FluentButton::clicked, this, [this, category, id] {
@@ -468,8 +474,8 @@ void GalleryWindow::openPage(const GalleryPage& page, bool keyboard)
             scroll_->ensureWidgetVisible(tile);
         }
     });
-    layout->addWidget(label(QString::fromLatin1(page.name), Text::Title1));
-    layout->addWidget(label(QString::fromLatin1(page.description), Text::Body2, FluentLabel::Tone::Secondary));
+    layout->addWidget(label(QString::fromUtf8(page.name), Text::Title1));
+    layout->addWidget(label(GalleryChinese::caption(page.description), Text::Body2, FluentLabel::Tone::Secondary));
     page.factory(layout);
     layout->addStretch();
     layout->activate();
@@ -483,8 +489,8 @@ void GalleryWindow::openSettings()
 {
     auto* layout = replaceContent();
     scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    layout->addWidget(label(tr("Settings"), Text::Title1));
-    auto* motion = new FluentSwitch(tr("Reduce motion"));
+    layout->addWidget(label(QStringLiteral("设置"), Text::Title1));
+    auto* motion = new FluentSwitch(QStringLiteral("减少动画"));
     motion->setChecked(FluentTheme::instance().reduceMotion());
     connect(motion, &QAbstractButton::toggled, &FluentTheme::instance(), &FluentTheme::setReduceMotion);
     layout->addWidget(motion, 0, Qt::AlignLeft);
@@ -719,6 +725,11 @@ bool GalleryWindow::captureAll(const QString& outputDirectory)
     };
     search_->setText(QStringLiteral("  spinbox "));
     check(visibleCards_ == 2, "Search matches component names");
+    search_->setText(QStringLiteral("调整列宽"));
+    check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "data-grid") == 0,
+          "Search matches Chinese page descriptions");
+    search_->setText(QStringLiteral("集合"));
+    check(visibleCards_ == 3, "Search matches Chinese category names");
     search_->setText(QStringLiteral("DataTable"));
     check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "data-grid") == 0,
           "Search matches component aliases");
@@ -729,7 +740,7 @@ bool GalleryWindow::captureAll(const QString& outputDirectory)
     QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
     QApplication::sendEvent(search_, &enter);
     check(scroll_->widget()->findChild<FluentDataGrid*>(), "Enter opens the first result page");
-    check(QApplication::focusWidget() && QApplication::focusWidget()->accessibleName() == tr("Back to Collections"),
+    check(QApplication::focusWidget() && QApplication::focusWidget()->accessibleName() == QStringLiteral("返回集合"),
           "Opened result page receives keyboard focus");
     if (auto* back = qobject_cast<FluentButton*>(QApplication::focusWidget())) {
         QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
