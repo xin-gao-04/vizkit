@@ -45,6 +45,7 @@ public:
 
 private:
     friend class ::vizkit::fluent::FluentSparklineDelegate;
+    void updateInteractionRows(const QModelIndex& previous, const QModelIndex& current);
     void paintBackground(QPainter& painter, const QStyleOptionViewItem& options, const QModelIndex& index) const;
     void paintFocus(QPainter& painter, const QStyleOptionViewItem& options) const;
     bool hasCheck(const QModelIndex& index) const;

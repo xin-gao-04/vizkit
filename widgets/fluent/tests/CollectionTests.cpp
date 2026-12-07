@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QMouseEvent>
+#include <QPaintEvent>
 #include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTest>
@@ -114,6 +116,7 @@ private slots:
     void tagsAndMouseSelection();
     void treeKeyboardAndFetch();
     void gridSortAndSelection();
+    void gridHoverAndSelectionRanges();
     void pagingAndNavigation();
     void listSelectionAndEmptyState();
     void themedGrabs_data();
@@ -366,6 +369,81 @@ void CollectionTests::gridSortAndSelection()
     grid.setCurrentIndex(grid.model()->index(0, 0));
     QTest::keyClick(&grid, Qt::Key_Down);
     QCOMPARE(grid.currentIndex().row(), 1);
+}
+
+void CollectionTests::gridHoverAndSelectionRanges()
+{
+    QStandardItemModel model(8, 3);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        for (int column = 0; column < model.columnCount(); ++column)
+            model.setItem(row, column, new QStandardItem(QStringLiteral("Sketch %1").arg(row)));
+    }
+    model.item(1, 0)->setEnabled(false);
+    model.item(3, 1)->setSelectable(false);
+    FluentDataGrid grid;
+    grid.setModel(&model);
+    grid.setSelectionColumnVisible(true);
+    grid.resize(430, 300);
+    grid.show();
+    QApplication::processEvents();
+
+    class ViewportPaints final : public QObject {
+    public:
+        QRegion region;
+    protected:
+        bool eventFilter(QObject*, QEvent* event) override
+        {
+            if (event->type() == QEvent::Paint)
+                region += static_cast<QPaintEvent*>(event)->region();
+            return false;
+        }
+    } paints;
+    grid.viewport()->installEventFilter(&paints);
+    const auto center = [&grid](int row, int column) {
+        return grid.visualRect(grid.model()->index(row, column)).center();
+    };
+    const auto move = [&grid](const QPoint& pos) {
+        QMouseEvent event(QEvent::MouseMove, pos, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(grid.viewport(), &event);
+        QApplication::processEvents();
+    };
+    move(center(0, 0));
+    paints.region = {};
+    move(center(2, 0));
+    QVERIFY(paints.region.contains(center(0, 1)));
+    QVERIFY(paints.region.contains(center(2, 1)));
+    QVERIFY(!paints.region.contains(center(4, 1)));
+
+    const auto qtState = [&grid] {
+        bool any = false, missing = false;
+        for (int row = 0; row < grid.model()->rowCount(); ++row) {
+            const auto flags = grid.model()->index(row, 0).flags();
+            if ((flags & Qt::ItemIsEnabled) && (flags & Qt::ItemIsSelectable)) {
+                if (grid.selectionModel()->isRowSelected(row, {}))
+                    any = true;
+                else
+                    missing = true;
+            }
+        }
+        return any ? (missing ? Qt::PartiallyChecked : Qt::Checked) : Qt::Unchecked;
+    };
+    grid.setAllRowsSelected(true);
+    QCOMPARE(grid.selectionCheckState(), qtState());
+    QCOMPARE(grid.selectionCheckState(), Qt::Checked);
+    model.item(1, 0)->setEnabled(true);
+    QCOMPARE(grid.selectionCheckState(), qtState());
+    QCOMPARE(grid.selectionCheckState(), Qt::PartiallyChecked);
+    grid.setAllRowsSelected(true);
+    QCOMPARE(grid.selectionCheckState(), Qt::Checked);
+
+    QItemSelection partial;
+    partial.select(grid.fromSourceIndex(model.index(3, 0)), grid.fromSourceIndex(model.index(3, 0)));
+    partial.select(grid.fromSourceIndex(model.index(3, 2)), grid.fromSourceIndex(model.index(3, 2)));
+    grid.selectionModel()->select(partial, QItemSelectionModel::ClearAndSelect);
+    QCOMPARE(grid.selectionCheckState(), qtState());
+    QCOMPARE(grid.selectionCheckState(), Qt::PartiallyChecked);
+    model.removeRow(3);
+    QCOMPARE(grid.selectionCheckState(), Qt::Unchecked);
 }
 
 void CollectionTests::pagingAndNavigation()

@@ -14,6 +14,7 @@
 #include <QMouseEvent>
 #include <QSignalBlocker>
 #include <QtMath>
+#include <algorithm>
 
 namespace vizkit { namespace fluent { namespace detail {
 
@@ -102,6 +103,20 @@ bool selectable(const QModelIndex& index)
     const auto flags = index.flags();
     return (flags & Qt::ItemIsSelectable) && (flags & Qt::ItemIsEnabled);
 }
+
+class GridFocusControl final : public FluentControl
+{
+public:
+    using FluentControl::FluentControl;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Enter || event->type() == QEvent::Leave)
+            return false; // The delegate owns the hover damage.
+        return FluentControl::eventFilter(watched, event);
+    }
+};
 
 class GridHeader final : public QHeaderView
 {
@@ -218,7 +233,7 @@ private:
 } // namespace
 
 FluentDataGrid::FluentDataGrid(QWidget* parent)
-    : QTableView(parent), control_(new FluentControl(this, viewport())),
+    : QTableView(parent), control_(new GridFocusControl(this, viewport())),
       delegate_(new CollectionDelegate(this, control_, CollectionDelegate::Kind::Grid)),
       sort_(new GridSortProxy(this)), empty_(new FluentEmptyState(viewport())),
       selectAll_(new SelectAllBox(this)), animation_(new FluentAnimation(this))
@@ -259,6 +274,10 @@ void FluentDataGrid::setModel(QAbstractItemModel* model)
 {
     if (model == sort_ || (QTableView::model() && model == sourceModel()))
         return;
+    for (const auto& connection : qAsConst(modelConnections_))
+        disconnect(connection);
+    modelConnections_.clear();
+    invalidateSelectableRows();
     if (auto* paging = qobject_cast<FluentPagingProxyModel*>(model)) {
         sort_->setSourceModel(nullptr);
         QTableView::setModel(paging);
@@ -266,10 +285,41 @@ void FluentDataGrid::setModel(QAbstractItemModel* model)
         sort_->setSourceModel(model);
         QTableView::setModel(model ? sort_ : nullptr);
     }
-    if (QTableView::model() && isSortingEnabled())
-        QTableView::model()->sort(horizontalHeader()->sortIndicatorSection(), horizontalHeader()->sortIndicatorOrder());
+    if (auto* current = QTableView::model()) {
+        const auto changed = [this] {
+            invalidateSelectableRows();
+            syncSelectAll();
+        };
+        modelConnections_ = {
+            connect(current, &QAbstractItemModel::dataChanged, this, changed),
+            connect(current, &QAbstractItemModel::rowsInserted, this, changed),
+            connect(current, &QAbstractItemModel::rowsRemoved, this, changed),
+            connect(current, &QAbstractItemModel::rowsMoved, this, changed),
+            connect(current, &QAbstractItemModel::columnsInserted, this, changed),
+            connect(current, &QAbstractItemModel::columnsRemoved, this, changed),
+            connect(current, &QAbstractItemModel::columnsMoved, this, changed),
+            connect(current, &QAbstractItemModel::layoutChanged, this, changed),
+            connect(current, &QAbstractItemModel::modelReset, this, changed)
+        };
+        if (isSortingEnabled())
+            current->sort(horizontalHeader()->sortIndicatorSection(), horizontalHeader()->sortIndicatorOrder());
+    }
     syncSelectAll();
     placeEmpty(this, empty_, loading_);
+}
+
+void FluentDataGrid::setSelectionModel(QItemSelectionModel* selectionModel)
+{
+    checkStateDirty_ = true;
+    QTableView::setSelectionModel(selectionModel);
+    syncSelectAll();
+}
+
+void FluentDataGrid::setRootIndex(const QModelIndex& index)
+{
+    invalidateSelectableRows();
+    QTableView::setRootIndex(index);
+    syncSelectAll();
 }
 
 QAbstractItemModel* FluentDataGrid::sourceModel() const
@@ -333,22 +383,95 @@ void FluentDataGrid::setLoading(bool value)
 
 Qt::CheckState FluentDataGrid::selectionCheckState() const
 {
+    if (checkStateDirty_) {
+        cachedCheckState_ = computeSelectionCheckState();
+        checkStateDirty_ = false;
+    }
+    return cachedCheckState_;
+}
+
+void FluentDataGrid::invalidateSelectableRows()
+{
+    selectableRows_.clear();
+    selectableRowsDirty_ = true;
+    checkStateDirty_ = true;
+}
+
+const QItemSelection& FluentDataGrid::selectableRows() const
+{
+    if (!selectableRowsDirty_)
+        return selectableRows_;
+    selectableRowsDirty_ = false;
+    // Qt has no range query for flags. Cache contiguous selectable runs
+    // until a source notification or root change can alter them.
+    const QModelIndex root = rootIndex();
+    const int rows = model()->rowCount(root);
+    const int lastColumn = model()->columnCount(root) - 1;
+    int start = -1;
+    for (int row = 0; row <= rows; ++row) {
+        if (row < rows && selectable(model()->index(row, 0, root))) {
+            if (start < 0)
+                start = row;
+        } else if (start >= 0) {
+            selectableRows_.select(model()->index(start, 0, root), model()->index(row - 1, lastColumn, root));
+            start = -1;
+        }
+    }
+    return selectableRows_;
+}
+
+Qt::CheckState FluentDataGrid::computeSelectionCheckState() const
+{
     if (!model() || !selectionModel() || !selectionModel()->hasSelection())
         return Qt::Unchecked;
+    const QModelIndex root = rootIndex();
+    const int lastColumn = model()->columnCount(root) - 1;
+    QVector<QPair<int, int>> selectedRows;
+    bool rowSelection = true;
+    const auto ranges = selectionModel()->selection();
+    for (const auto& range : ranges) {
+        if (!range.isValid() || range.parent() != root)
+            continue;
+        selectedRows.append({range.top(), range.bottom()});
+        rowSelection = rowSelection && range.left() == 0 && range.right() == lastColumn;
+    }
+    if (selectedRows.isEmpty())
+        return Qt::Unchecked;
+    std::sort(selectedRows.begin(), selectedRows.end());
     bool selected = false;
     bool unselected = false;
-    const int rows = model()->rowCount(rootIndex());
-    for (int row = 0; row < rows; ++row) {
-        if (!selectable(model()->index(row, 0, rootIndex())))
-            continue;
-        if (selectionModel()->isRowSelected(row, rootIndex()))
-            selected = true;
-        else
-            unselected = true;
-        if (selected && unselected)
-            return Qt::PartiallyChecked;
+    auto span = selectedRows.cbegin();
+    for (const auto& eligible : selectableRows()) {
+        int row = eligible.top();
+        while (row <= eligible.bottom()) {
+            while (span != selectedRows.cend() && span->second < row)
+                ++span;
+            if (span == selectedRows.cend() || span->first > eligible.bottom()) {
+                unselected = true;
+                break;
+            }
+            if (row < span->first) {
+                unselected = true;
+                row = span->first;
+            }
+            const int end = qMin(eligible.bottom(), span->second);
+            if (rowSelection) {
+                selected = true;
+            } else {
+                // Item-level selections may skip disabled cells within a row.
+                for (int current = row; current <= end && !(selected && unselected); ++current) {
+                    if (selectionModel()->isRowSelected(current, root))
+                        selected = true;
+                    else
+                        unselected = true;
+                }
+            }
+            if (selected && unselected)
+                return Qt::PartiallyChecked;
+            row = end + 1;
+        }
     }
-    return selected ? Qt::Checked : Qt::Unchecked;
+    return selected ? (unselected ? Qt::PartiallyChecked : Qt::Checked) : Qt::Unchecked;
 }
 
 void FluentDataGrid::setAllRowsSelected(bool selected)
@@ -359,26 +482,14 @@ void FluentDataGrid::setAllRowsSelected(bool selected)
         clearSelection();
         return;
     }
-    const auto root = rootIndex();
-    const int rows = model()->rowCount(root);
-    const int lastColumn = model()->columnCount(root) - 1;
-    QItemSelection selection;
-    int start = -1;
-    for (int row = 0; row <= rows; ++row) {
-        const bool eligible = row < rows && selectable(model()->index(row, 0, root));
-        if (eligible) {
-            if (start < 0)
-                start = row;
-            if (selectionMode() == QAbstractItemView::SingleSelection) {
-                selection.select(model()->index(row, 0, root), model()->index(row, lastColumn, root));
-                break;
-            }
-        } else if (start >= 0) {
-            selection.select(model()->index(start, 0, root), model()->index(row - 1, lastColumn, root));
-            start = -1;
-        }
+    const auto eligible = selectableRows();
+    if (selectionMode() == QAbstractItemView::SingleSelection && !eligible.isEmpty()) {
+        const auto& first = eligible.first();
+        const auto last = model()->index(first.top(), first.right(), rootIndex());
+        selectionModel()->select(QItemSelection(first.topLeft(), last), QItemSelectionModel::ClearAndSelect);
+        return;
     }
-    selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    selectionModel()->select(eligible, QItemSelectionModel::ClearAndSelect);
 }
 
 void FluentDataGrid::syncSelectAll()
@@ -395,6 +506,7 @@ void FluentDataGrid::syncSelectAll()
 
 void FluentDataGrid::selectionChanged(const QItemSelection& selected, const QItemSelection& deselected)
 {
+    checkStateDirty_ = true;
     QTableView::selectionChanged(selected, deselected);
     syncSelectAll();
 }

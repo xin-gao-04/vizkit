@@ -21,6 +21,8 @@ class FluentDataGrid : public QTableView
 public:
     explicit FluentDataGrid(QWidget* parent = nullptr);
     void setModel(QAbstractItemModel* model) override;
+    void setSelectionModel(QItemSelectionModel* selectionModel) override;
+    void setRootIndex(const QModelIndex& index) override;
     QAbstractItemModel* sourceModel() const;
     QModelIndex toSourceIndex(const QModelIndex& viewIndex) const;
     QModelIndex fromSourceIndex(const QModelIndex& sourceIndex) const;
@@ -50,6 +52,9 @@ protected:
     void hideEvent(QHideEvent* event) override;
 
 private:
+    void invalidateSelectableRows();
+    const QItemSelection& selectableRows() const;
+    Qt::CheckState computeSelectionCheckState() const;
     void syncSelectAll();
     void syncAnimation();
     void paintLoading();
@@ -59,6 +64,11 @@ private:
     FluentEmptyState* empty_;
     FluentCheckBox* selectAll_;
     FluentAnimation* animation_;
+    QVector<QMetaObject::Connection> modelConnections_;
+    mutable QItemSelection selectableRows_;
+    mutable Qt::CheckState cachedCheckState_ = Qt::Unchecked;
+    mutable bool selectableRowsDirty_ = true;
+    mutable bool checkStateDirty_ = true;
     FluentSize size_ = FluentSize::Medium;
     bool selectionColumn_ = false;
     bool loading_ = false;

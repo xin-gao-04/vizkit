@@ -2,6 +2,7 @@
 #include "../controls/StatusColors.h"
 
 #include <vizkit/fluent/FluentControl.h>
+#include <vizkit/fluent/FluentDataGrid.h>
 #include <vizkit/fluent/FluentEmptyState.h>
 #include <vizkit/fluent/FluentIcons.h>
 #include <vizkit/fluent/FluentItemRoles.h>
@@ -17,6 +18,7 @@
 #include <QLinearGradient>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QRegion>
 #include <QScrollBar>
 
 namespace vizkit { namespace fluent { namespace detail {
@@ -201,6 +203,26 @@ CollectionDelegate::CollectionDelegate(QAbstractItemView* view, FluentControl* s
     connect(view->horizontalScrollBar(), &QAbstractSlider::valueChanged, tip_, &FluentToolTip::hide);
 }
 
+void CollectionDelegate::updateInteractionRows(const QModelIndex& previous, const QModelIndex& current)
+{
+    auto* viewport = view_->viewport();
+    if (kind_ != Kind::Grid) {
+        viewport->update();
+        return;
+    }
+    if (sameRow(previous, current))
+        return;
+    const auto* grid = static_cast<const FluentDataGrid*>(view_);
+    const auto rowRect = [grid, viewport](const QModelIndex& index) -> QRect {
+        if (!index.isValid() || index.model() != grid->model() || index.parent() != grid->rootIndex() ||
+            grid->isRowHidden(index.row()))
+            return {};
+        const QRect row(0, grid->rowViewportPosition(index.row()), viewport->width(), grid->rowHeight(index.row()));
+        return row.intersected(viewport->rect());
+    };
+    viewport->update(QRegion(rowRect(previous)) | rowRect(current));
+}
+
 bool CollectionDelegate::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == view_->viewport()) {
@@ -209,23 +231,24 @@ bool CollectionDelegate::eventFilter(QObject* watched, QEvent* event)
             const auto* mouse = static_cast<QMouseEvent*>(event);
             const auto hit = view_->indexAt(mouse->pos());
             if (hover_ != hit) {
+                updateInteractionRows(hover_, hit);
                 hover_ = hit;
                 tip_->hide();
-                view_->viewport()->update();
             }
             if (type == QEvent::MouseButtonPress && mouse->button() == Qt::LeftButton) {
                 tip_->hide();
+                updateInteractionRows(pressed_, hit);
                 pressed_ = hit;
-                view_->viewport()->update();
             }
         } else if (type == QEvent::Leave || type == QEvent::Hide ||
                    type == QEvent::MouseButtonRelease || type == QEvent::UngrabMouse) {
             if (type == QEvent::Leave || type == QEvent::Hide) {
+                updateInteractionRows(hover_, {});
                 hover_ = QPersistentModelIndex();
                 tip_->hide();
             }
+            updateInteractionRows(pressed_, {});
             pressed_ = QPersistentModelIndex();
-            view_->viewport()->update();
         }
         return false;
     }
