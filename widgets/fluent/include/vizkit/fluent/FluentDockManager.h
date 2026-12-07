@@ -73,6 +73,7 @@ private:
     bool unregisterPanel(const QString& id, Panel* panel);
     void notifyLayoutChanged();
     Panel* tabTargetAt(const QPoint& position, Panel* dragged) const;
+    void moveFloatingPanel(Panel* panel, const QPoint& globalPosition);
     void cancelDrag();
     bool applyLayout(const QJsonObject& layout);
 

@@ -104,6 +104,7 @@ private slots:
     void reuseRemovedDockId();
     void dropTargetsAndDragging();
     void dropAtCurrentEdgeBreaksGroup();
+    void escapeCancelsDrag();
     void themedGrab();
 };
 
@@ -489,6 +490,27 @@ void FluentDockManagerTests::dropAtCurrentEdgeBreaksGroup()
     QCOMPARE(host.dockWidgetArea(dragged), Qt::LeftDockWidgetArea);
     QVERIFY(host.tabifiedDockWidgets(dragged).isEmpty());
     QCOMPARE(host.tabifiedDockWidgets(anchor), QList<QDockWidget*>{peer});
+}
+
+void FluentDockManagerTests::escapeCancelsDrag()
+{
+    FluentDockManager host;
+    const auto id = QStringLiteral("Explorer");
+    auto* dock = add(host, id, Area::Left);
+    showHost(host);
+    auto* title = dock->titleBarWidget();
+    auto* overlay = host.findChild<QWidget*>(QStringLiteral("vizkit.fluent.dock.overlay"));
+    QVERIFY(overlay);
+    const auto target = host.mapToGlobal(host.rect().center());
+    drag(title, title->mapToGlobal(QPoint()), QEvent::MouseButtonPress);
+    drag(title, target, QEvent::MouseMove);
+    QVERIFY(overlay->isVisible());
+    QTest::keyClick(dock->widget(), Qt::Key_Escape);
+    QVERIFY(!overlay->isVisible());
+    drag(title, target, QEvent::MouseMove);
+    drag(title, target, QEvent::MouseButtonRelease);
+    QCOMPARE(host.panelArea(id), Area::Left);
+    QVERIFY(!overlay->isVisible());
 }
 
 void FluentDockManagerTests::themedGrab()

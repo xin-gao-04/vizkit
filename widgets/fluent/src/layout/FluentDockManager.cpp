@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPointer>
 #include <QProxyStyle>
@@ -227,6 +228,7 @@ class FluentDockManager::Overlay final : public QWidget
 public:
     explicit Overlay(QWidget* parent) : QWidget(parent)
     {
+        setObjectName(QStringLiteral("vizkit.fluent.dock.overlay"));
         setAttribute(Qt::WA_TransparentForMouseEvents);
         hide();
     }
@@ -328,6 +330,7 @@ FluentDockManager::FluentDockManager(QWidget* parent) : QMainWindow(parent)
 
 FluentDockManager::~FluentDockManager()
 {
+    cancelDrag();
     disconnect(center_, nullptr, this, nullptr);
     disconnect(center_->tabBar(), nullptr, this, nullptr);
     for (auto* pane : panels_) {
@@ -669,14 +672,32 @@ FluentDockManager::Panel* FluentDockManager::tabTargetAt(const QPoint& position,
 
 void FluentDockManager::cancelDrag()
 {
+    if (dragPanel_)
+        qApp->removeEventFilter(this);
     dragPanel_ = nullptr;
     dragging_ = false;
     overlay_->hide();
 }
 
+void FluentDockManager::moveFloatingPanel(Panel* pane, const QPoint& globalPosition)
+{
+    // Docking and floating can use different frame and title bar insets.
+    pane->move(pane->pos() + globalPosition - pane->titleBar->mapToGlobal(dragOffset_));
+}
+
 bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
 {
-    if (qobject_cast<QDockWidget*>(object)) {
+    if (dragPanel_ && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        event->accept();
+        if (event->type() == QEvent::KeyPress)
+            cancelDrag();
+        return true;
+    }
+
+    if (const auto* panel = dynamic_cast<Panel*>(object)) {
+        if (panel->host != this)
+            return QMainWindow::eventFilter(object, event);
         if (!updating_ && !geometryChanged_ && isVisible() &&
             (event->type() == QEvent::Move || event->type() == QEvent::Resize)) {
             geometryChanged_ = true;
@@ -692,7 +713,9 @@ bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
     auto* dock = bar ? qobject_cast<QDockWidget*>(bar->parentWidget()) : nullptr;
     if (!dock || dock->titleBarWidget() != object)
         return QMainWindow::eventFilter(object, event);
-    auto* pane = static_cast<Panel*>(dock);
+    auto* pane = dynamic_cast<Panel*>(dock);
+    if (!pane || pane->host != this)
+        return QMainWindow::eventFilter(object, event);
     switch (event->type()) {
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonDblClick: {
@@ -705,7 +728,8 @@ bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
         } else {
             dragPanel_ = pane;
             pressPosition_ = mouse->globalPos();
-            dragOffset_ = pane->mapFromGlobal(pressPosition_);
+            dragOffset_ = bar->mapFromGlobal(pressPosition_);
+            qApp->installEventFilter(this);
         }
         return true;
     }
@@ -730,11 +754,11 @@ bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
             else if (drop && area != Area::None)
                 movePanel(pane->id, area);
             else if (drop) {
-                const QPointer<QDockWidget> alive(pane);
-                const auto position = global - dragOffset_;
+                const QPointer<FluentDockManager> owner(this);
+                const QPointer<Panel> alive(pane);
                 floatPanel(pane->id, true);
-                if (alive)
-                    alive->move(position);
+                if (owner && alive)
+                    moveFloatingPanel(alive, global);
             }
             return true;
         }
@@ -744,7 +768,7 @@ bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
         if (area == Area::None) {
             overlay_->hide();
             if (pane->isFloating())
-                pane->move(global - dragOffset_);
+                moveFloatingPanel(pane, global);
             return true;
         }
         QRect preview = rect();

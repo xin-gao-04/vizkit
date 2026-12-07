@@ -79,6 +79,16 @@ endif()
 add_test(NAME fluent_dock COMMAND vizkit_fluent_dock_tests -o -,txt)
 set_tests_properties(fluent_dock PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 30)
 
+add_executable(vizkit_fluent_dock_desktop_tests DockDesktopTests.cpp)
+set_target_properties(vizkit_fluent_dock_desktop_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(vizkit_fluent_dock_desktop_tests PRIVATE vizkit::fluent Qt5::Test)
+if(MSVC)
+    target_compile_options(vizkit_fluent_dock_desktop_tests PRIVATE /utf-8 /W4)
+endif()
+add_test(NAME fluent_dock_desktop COMMAND vizkit_fluent_dock_desktop_tests -o -,txt)
+set_tests_properties(fluent_dock_desktop PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}"
+    LABELS desktop TIMEOUT 45 SKIP_RETURN_CODE 77)
+
 add_executable(vizkit_fluent_desktop_tests DesktopTests.cpp)
 set_target_properties(vizkit_fluent_desktop_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(vizkit_fluent_desktop_tests PRIVATE vizkit::fluent Qt5::Test)
