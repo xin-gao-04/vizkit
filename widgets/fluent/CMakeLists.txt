@@ -4,6 +4,7 @@ set(fluent_headers
     FluentButton FluentToggleButton FluentSplitButton FluentHyperlink
     FluentCheckBox FluentRadioButton FluentSwitch FluentSlider
     FluentTimeline
+    FluentPlaybackClock
     FluentTextInput FluentPasswordBox FluentSearchBox FluentTextArea
     FluentSpinBox FluentDoubleSpinBox FluentNumberBox
     FluentProgressBar FluentProgressRing FluentSpinner
@@ -36,6 +37,7 @@ vizkit_add_widget(fluent
     src/controls/Buttons.cpp
     src/controls/Selection.cpp
     src/controls/FluentTimeline.cpp
+    src/controls/FluentPlaybackClock.cpp
     src/controls/Editors.cpp
     src/controls/SpinBoxes.cpp
     src/controls/Progress.cpp

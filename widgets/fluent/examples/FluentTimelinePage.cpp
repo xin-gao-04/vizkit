@@ -1,103 +1,30 @@
 #include "GalleryPages.h"
 
 #include <vizkit/fluent/FluentLabel.h>
-#include <vizkit/fluent/FluentStyleHelper.h>
+#include <vizkit/fluent/FluentPlaybackClock.h>
 #include <vizkit/fluent/FluentTheme.h>
 #include <vizkit/fluent/FluentTimeline.h>
 
-#include <QElapsedTimer>
-#include <QTimer>
 #include <QVBoxLayout>
-#include <cmath>
 
 namespace gallery {
-namespace {
 
 using namespace vizkit::fluent;
-
-class FluentPlaybackClock : public QObject
-{
-public:
-    FluentPlaybackClock(FluentTimeline* timeline, FluentLabel* time)
-        : QObject(timeline), timeline_(timeline), time_(time)
-    {
-        timer_.setTimerType(Qt::PreciseTimer);
-        timer_.setInterval(16);
-        connect(&timer_, &QTimer::timeout, this, [this] { tick(); });
-        connect(timeline_, &FluentTimeline::speedChanged, this, [this](double speed) {
-            if (timer_.isActive())
-                tick();
-            speed_ = speed;
-        });
-    }
-
-    void play()
-    {
-        if (timeline_->currentTime() == timeline_->range().last)
-            seek(timeline_->isLoopEnabled() ? timeline_->loopRange().first : timeline_->range().first);
-        elapsed_.start();
-        previousNs_ = 0;
-        speed_ = timeline_->speed();
-        timer_.start();
-    }
-
-    void pause() { timer_.stop(); }
-
-    void seek(qint64 time)
-    {
-        if (timer_.isActive())
-            previousNs_ = elapsed_.nsecsElapsed();
-        fractionalMs_ = 0;
-        publish(time);
-    }
-
-private:
-    void publish(qint64 time)
-    {
-        timeline_->setCurrentTime(time);
-        time_->setText(QStringLiteral("当前位置  %1").arg(timeline_->formatTime(timeline_->currentTime())));
-    }
-
-    void tick()
-    {
-        const auto elapsedNs = elapsed_.nsecsElapsed();
-        const double advance = (elapsedNs - previousNs_) / 1000000.0 * speed_ + fractionalMs_;
-        previousNs_ = elapsedNs;
-        const auto wholeMs = static_cast<qint64>(advance);
-        fractionalMs_ = advance - wholeMs;
-        auto next = timeline_->currentTime() + wholeMs;
-        const auto loop = timeline_->loopRange();
-        if (timeline_->isLoopEnabled() && loop.first < loop.last && next >= loop.last) {
-            next = loop.first + (next - loop.last) % (loop.last - loop.first);
-        } else if (next >= timeline_->range().last) {
-            pause();
-            timeline_->setPlaying(false);
-        }
-        publish(next);
-    }
-
-    FluentTimeline* timeline_;
-    FluentLabel* time_;
-    QTimer timer_;
-    QElapsedTimer elapsed_;
-    qint64 previousNs_ = 0;
-    double speed_ = 1;
-    double fractionalMs_ = 0;
-};
-
-} // namespace
 
 void timelinePage(QVBoxLayout* page)
 {
     auto* samples = samplePanel(page, QStringLiteral("十分钟的播放示例"),
         QStringLiteral("点击或拖动轨道可定位。按住 Ctrl 滚动可缩放，放大后可滚动平移，"
-                       "也可按住 Shift 拖动轨道。拖动下方的两个手柄可调整循环区间。"));
+                       "也可按住 Shift 拖动轨道。拖动下方的两个手柄可调整循环区间。"
+                       "播放位置由 FluentPlaybackClock 更新。"));
     auto* timeline = new FluentTimeline;
     timeline->setAccessibleName(QStringLiteral("播放时间轴"));
-    timeline->setRange(0, 600000);
-    timeline->setLoopRange(90000, 240000);
-    timeline->setLoopEnabled(true);
     samples->addWidget(timeline);
+    auto* clock = new FluentPlaybackClock(timeline);
+    clock->setRange(0, 600000);
+    clock->setLoopRange(90000, 240000);
+    clock->setLoopEnabled(true);
+    clock->bindTimeline(timeline);
 
     const QString names[] = {QStringLiteral("相机"), QStringLiteral("灯光"), QStringLiteral("图层")};
     const auto addMarkers = [timeline, names] {
@@ -121,25 +48,23 @@ void timelinePage(QVBoxLayout* page)
     lastSignal->setTone(FluentLabel::Tone::Secondary);
     samples->addWidget(time);
     samples->addWidget(lastSignal);
-    auto* clock = new FluentPlaybackClock(timeline, time);
-    clock->seek(125000);
+    QObject::connect(clock, &FluentPlaybackClock::currentTimeChanged, time, [timeline, time](qint64 ms) {
+        time->setText(QStringLiteral("当前位置  %1").arg(timeline->formatTime(ms)));
+    });
+    clock->setCurrentTime(125000);
     const auto report = [lastSignal](const QString& signal) {
         lastSignal->setText(QStringLiteral("最近信号  %1").arg(signal));
     };
-    QObject::connect(timeline, &FluentTimeline::playRequested, clock, [clock, report] {
-        clock->play();
+    QObject::connect(timeline, &FluentTimeline::playRequested, clock, [report] {
         report(QStringLiteral("playRequested"));
     });
-    QObject::connect(timeline, &FluentTimeline::pauseRequested, clock, [clock, report] {
-        clock->pause();
+    QObject::connect(timeline, &FluentTimeline::pauseRequested, clock, [report] {
         report(QStringLiteral("pauseRequested"));
     });
-    QObject::connect(timeline, &FluentTimeline::seekRequested, clock, [clock, report](qint64 ms) {
-        clock->seek(ms);
+    QObject::connect(timeline, &FluentTimeline::seekRequested, clock, [report](qint64 ms) {
         report(QStringLiteral("seekRequested(%1 ms)").arg(ms));
     });
-    QObject::connect(timeline, &FluentTimeline::stepRequested, clock, [timeline, clock, report](int direction) {
-        clock->seek(timeline->currentTime() + direction * 1000);
+    QObject::connect(timeline, &FluentTimeline::stepRequested, clock, [report](int direction) {
         report(QStringLiteral("stepRequested(%1)").arg(direction));
     });
     QObject::connect(timeline, &FluentTimeline::scrubFinished, clock, [report](qint64 ms) {

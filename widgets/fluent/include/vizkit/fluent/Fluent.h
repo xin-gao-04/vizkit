@@ -17,6 +17,7 @@
 #include <vizkit/fluent/FluentSwitch.h>
 #include <vizkit/fluent/FluentSlider.h>
 #include <vizkit/fluent/FluentTimeline.h>
+#include <vizkit/fluent/FluentPlaybackClock.h>
 #include <vizkit/fluent/FluentTextInput.h>
 #include <vizkit/fluent/FluentPasswordBox.h>
 #include <vizkit/fluent/FluentSearchBox.h>
