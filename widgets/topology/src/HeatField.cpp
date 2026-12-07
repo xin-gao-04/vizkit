@@ -1,17 +1,22 @@
 #include <vizkit/topology/EffectLayer.h>
+#include <QHash>
 #include <QImage>
 #include <QMap>
 #include <QPainter>
 #include <QPolygonF>
+#include <QSet>
 #include <QtMath>
 #include <array>
 #include <cmath>
+#include <set>
 
 namespace vizkit { namespace topology {
 namespace {
 
 constexpr qreal nodeRadius = 54.;
 constexpr qreal linkRadius = 26.;
+constexpr int tileSize = 32;
+constexpr int margin = tileSize;
 
 struct HeatNode {
     QPointF center;
@@ -50,13 +55,66 @@ const std::array<QRgb, 256>& heatPalette() {
 } // namespace
 
 struct HeatField::State {
+    struct Tile {
+        QSet<quint64> nodes;
+        QSet<quint64> links;
+        QRect dirty;
+    };
+    using Members = QSet<quint64> Tile::*;
+
     QMap<quint64, HeatNode> nodes;
     QMap<quint64, HeatLink> links;
-    QRectF bounds, dirtyBounds;
+    std::array<std::multiset<qreal>, 4> extents;
+    QHash<int, Tile> tiles;
+    QSet<int> dirtyTiles;
+    QRectF bounds;
     qreal step = 2.;
     QImage image;
+    bool dirty = false;
 
-    void rasterize(const QRect& pixels) {
+    void mark(const QRectF& area, quint64 id, Members members, bool add) {
+        if (image.isNull()) return;
+        const QRectF clipped = area.intersected(bounds);
+        if (clipped.isEmpty()) return;
+        const QRect pixels = QRectF((clipped.topLeft() - bounds.topLeft()) / step,
+                                    clipped.size() / step).toAlignedRect().intersected(image.rect());
+        if (pixels.isEmpty()) return;
+        const int stride = (image.width() + tileSize - 1) / tileSize;
+        for (int y = pixels.top() / tileSize; y <= pixels.bottom() / tileSize; ++y) {
+            for (int x = pixels.left() / tileSize; x <= pixels.right() / tileSize; ++x) {
+                const int key = y * stride + x;
+                Tile& tile = tiles[key];
+                if (add) (tile.*members).insert(id);
+                else (tile.*members).remove(id);
+                tile.dirty |= pixels.intersected(QRect(x * tileSize, y * tileSize, tileSize, tileSize));
+                dirtyTiles.insert(key);
+            }
+        }
+    }
+
+    void change(quint64 id, Members members, const QRectF& before, const QRectF& after) {
+        dirty = true;
+        const auto changeExtent = [this](const QRectF& area, bool add) {
+            const std::array<qreal, 4> edges{{area.left(), area.top(), area.right(), area.bottom()}};
+            for (int i = 0; i < 4; ++i) {
+                auto& values = extents[i];
+                if (add) values.insert(edges[i]);
+                else values.erase(values.find(edges[i]));
+            }
+        };
+        if (before.left() != after.left() || before.right() != after.right() ||
+            before.top() != after.top() || before.bottom() != after.bottom()) {
+            if (!before.isEmpty()) {
+                changeExtent(before, false);
+                mark(before, id, members, false);
+            }
+            if (!after.isEmpty()) changeExtent(after, true);
+        }
+        if (!after.isEmpty()) mark(after, id, members, true);
+    }
+
+    void rasterize(const Tile& tile) {
+        const QRect pixels = tile.dirty;
         const QRectF sceneArea(bounds.topLeft() + QPointF(pixels.topLeft()) * step,
                                QSizeF(pixels.size()) * step);
         QVector<float> field(pixels.width() * pixels.height(), 0.f);
@@ -86,10 +144,13 @@ struct HeatField::State {
                 }
             }
         };
-        // Recombine every contributor in the region, including those underneath a moved link.
-        for (const auto& node : qAsConst(nodes))
+        // Recombine overlapping contributors, including those underneath a moved link.
+        for (const quint64 id : tile.nodes) {
+            const auto& node = nodes.constFind(id).value();
             if (node.bounds().intersects(sceneArea)) splat(node.center, node.center, nodeRadius, node.heat);
-        for (const auto& link : qAsConst(links)) {
+        }
+        for (const quint64 id : tile.links) {
+            const auto& link = links.constFind(id).value();
             if (!link.bounds.intersects(sceneArea)) continue;
             for (const auto& part : link.parts)
                 for (int i = 1; i < part.size(); ++i) splat(part[i - 1], part[i], linkRadius, link.heat);
@@ -103,29 +164,42 @@ struct HeatField::State {
     }
 
     void refresh() {
-        QRectF extent;
-        for (const auto& node : qAsConst(nodes)) extent |= node.bounds();
-        for (const auto& link : qAsConst(links)) extent |= link.bounds;
-        if (extent.isEmpty()) {
+        if (!dirty) return;
+        dirty = false;
+        if (extents[0].empty()) {
             image = {};
-            bounds = dirtyBounds = {};
+            bounds = {};
+            tiles.clear();
+            dirtyTiles.clear();
             return;
         }
+        const QRectF extent(QPointF(*extents[0].begin(), *extents[1].begin()),
+                            QPointF(*extents[2].rbegin(), *extents[3].rbegin()));
         const qreal nextStep = qMax(2., qMax(extent.width() / 768., extent.height() / 512.));
-        const QSize size(qCeil(extent.width() / nextStep), qCeil(extent.height() / nextStep));
-        QRect pixels;
-        if (size != image.size() || nextStep != step || extent.x() != bounds.x() || extent.y() != bounds.y()) {
+        // A padded raster keeps the sampling grid fixed during local motion,
+        // including moves of the contributors at the edge of the field.
+        if (image.isNull() || !bounds.contains(extent) || (nextStep < step && (nextStep == 2. || nextStep < step * .75))) {
             step = nextStep;
-            bounds = QRectF(extent.topLeft(), QSizeF(size) * step);
+            const QSize size(qCeil(extent.width() / step) + 2 * margin, qCeil(extent.height() / step) + 2 * margin);
+            bounds = QRectF(extent.topLeft() - QPointF(margin * step, margin * step), QSizeF(size) * step);
             image = QImage(size, QImage::Format_ARGB32_Premultiplied);
-            pixels = image.rect();
-        } else {
-            const QRectF area = dirtyBounds.intersected(bounds);
-            pixels = QRectF((area.topLeft() - bounds.topLeft()) / step, area.size() / step)
-                         .toAlignedRect().intersected(image.rect());
+            image.fill(Qt::transparent);
+            tiles.clear();
+            dirtyTiles.clear();
+            for (auto node = nodes.cbegin(); node != nodes.cend(); ++node)
+                mark(node->bounds(), node.key(), &Tile::nodes, true);
+            for (auto link = links.cbegin(); link != links.cend(); ++link)
+                mark(link->bounds, link.key(), &Tile::links, true);
         }
-        if (!pixels.isEmpty()) rasterize(pixels);
-        dirtyBounds = {};
+        for (const int key : qAsConst(dirtyTiles)) {
+            auto tile = tiles.find(key);
+            rasterize(tile.value());
+            if (tile->nodes.isEmpty() && tile->links.isEmpty())
+                tiles.erase(tile);
+            else
+                tile->dirty = {};
+        }
+        dirtyTiles.clear();
     }
 };
 
@@ -139,11 +213,8 @@ void HeatField::setNode(quint64 id, const QPointF& center, qreal heat) {
     }
     const HeatNode node{center, qMin(heat, 1.)};
     const auto old = data_->nodes.constFind(id);
-    if (old != data_->nodes.cend()) {
-        if (old->center == node.center && old->heat == node.heat) return;
-        data_->dirtyBounds |= old->bounds();
-    }
-    data_->dirtyBounds |= node.bounds();
+    if (old != data_->nodes.cend() && old->center == node.center && old->heat == node.heat) return;
+    data_->change(id, &State::Tile::nodes, old == data_->nodes.cend() ? QRectF() : old->bounds(), node.bounds());
     data_->nodes.insert(id, node);
 }
 
@@ -158,40 +229,40 @@ void HeatField::setLink(quint64 id, const QPainterPath& path, qreal heat) {
         if (old->path == path) {
             if (old->heat != heat) {
                 old->heat = heat;
-                data_->dirtyBounds |= old->bounds;
+                data_->change(id, &State::Tile::links, old->bounds, old->bounds);
             }
             return;
         }
-        data_->dirtyBounds |= old->bounds;
     }
     const QRectF bounds = path.controlPointRect().adjusted(-linkRadius, -linkRadius, linkRadius, linkRadius);
-    data_->dirtyBounds |= bounds;
+    data_->change(id, &State::Tile::links, old == data_->links.end() ? QRectF() : old->bounds, bounds);
     data_->links.insert(id, {path, path.toSubpathPolygons(), bounds, heat});
 }
 
 void HeatField::removeNode(quint64 id) {
     auto it = data_->nodes.find(id);
     if (it == data_->nodes.end()) return;
-    data_->dirtyBounds |= it->bounds();
+    data_->change(id, &State::Tile::nodes, it->bounds(), {});
     data_->nodes.erase(it);
 }
 
 void HeatField::removeLink(quint64 id) {
     auto it = data_->links.find(id);
     if (it == data_->links.end()) return;
-    data_->dirtyBounds |= it->bounds;
+    data_->change(id, &State::Tile::links, it->bounds, {});
     data_->links.erase(it);
 }
 
 void HeatField::clear() {
     data_->nodes.clear();
     data_->links.clear();
-    data_->bounds = data_->dirtyBounds = {};
-    data_->image = {};
+    data_->extents = {};
+    data_->dirty = true;
+    data_->refresh();
 }
 
 void HeatField::paint(QPainter& painter, const QRectF& visible) const {
-    if (!data_->dirtyBounds.isEmpty()) data_->refresh();
+    data_->refresh();
     if (data_->image.isNull() || !visible.intersects(data_->bounds)) return;
     painter.save();
     painter.setRenderHint(QPainter::SmoothPixmapTransform);

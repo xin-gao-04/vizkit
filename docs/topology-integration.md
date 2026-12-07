@@ -45,7 +45,8 @@ Call their methods on the GUI thread with scene-space positions and paths.
 
 EffectLayer caches halo brushes and flattened flow paths. Painting skips
 out-of-view geometry, and markers move by arc length along the cache.
-Heat combines contributions using a maximum. A local change repaints the old
-and new footprints from all overlapping sources. A change to the raster size,
-origin or scale rebuilds the full field. The optional benchmark times a move
-and repaint separately from a paint of the cached image.
+Heat combines contributions using a maximum. Each tile tracks the contributors
+that can affect it. A local change recomputes the old and new footprints using
+their tile contributors, and a padded raster keeps sample positions stable
+during small moves at the edge of the field. Larger extent changes can resize
+the field and rebuild the tile index.

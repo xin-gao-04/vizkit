@@ -124,6 +124,11 @@ void heat()
         field.setLink(moved, path(position), .6);
         field.paint(painter, visible);
     });
+    measure("topology_2048_heat_extent_move_paint", [&](int i) {
+        const auto offset = i % 2 ? QPointF(-12, -3) : QPointF();
+        field.setNode(0, center(0) + offset, .6);
+        field.paint(painter, visible);
+    });
 }
 
 bool flow()

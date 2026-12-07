@@ -121,4 +121,27 @@ int main() {
     incremental.removeNode(4);
     CHECK(heatFrame(incremental) == clean);
     std::puts("PASS: partial updates and grid changes match a fresh heat field");
+
+    HeatField local, finalField;
+    background(local);
+    background(finalField);
+    local.setNode(3, QPointF(73.5, 32), .9);
+    local.setNode(4, QPointF(143, 118), .8);
+    heatFrame(local);
+    local.setNode(3, QPointF(76.5, 33), .8);
+    local.setNode(4, QPointF(140, 115), .7);
+    finalField.setNode(3, QPointF(76.5, 33), .8);
+    finalField.setNode(4, QPointF(140, 115), .7);
+    CHECK(heatFrame(local) == heatFrame(finalField));
+
+    HeatField boundary;
+    boundary.setNode(1, QPointF(20, 80), .8);
+    boundary.setNode(2, QPointF(150, 85), .9);
+    const auto beforeBoundaryMove = heatFrame(boundary);
+    boundary.setNode(1, QPointF(18.5, 80), .8);
+    const auto afterBoundaryMove = heatFrame(boundary);
+    const QRect rightSide(100, 0, 100, 170);
+    CHECK(afterBoundaryMove != beforeBoundaryMove);
+    CHECK(afterBoundaryMove.copy(rightSide) == beforeBoundaryMove.copy(rightSide));
+    std::puts("PASS: tile crossings match full rendering and edge motion keeps the sampling grid stable");
 }
