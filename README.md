@@ -6,8 +6,15 @@
 | --- | --- | --- | --- |
 | Network topology | `vizkit::topology` | `VizKitTopologyDemo` | Renders several named networks (star, mesh, ring, bus, tree, point-to-point, custom) from a stream of packets, with directed links, a background heat map, node glow and flow animation. |
 | OrbitTrace | `vizkit::orbittrace` | `VizKitOrbitTraceDemo` | A 3D trajectory widget: several live tracks, speed coloring, dense-sample thinning, sample picking, light and dark themes. |
+| Fluent | `vizkit::fluent` | `VizKitFluentGallery`, `VizKitFluentQuickStart` | Fluent 2-inspired Qt Widgets with inputs, collections, navigation, layout, popups, and a searchable 52-page Gallery. |
 
 All demo data is generated locally and fictional. New widgets follow the [component guide](docs/adding-a-component.md).
+
+## Fluent 2
+
+![VizKit Fluent Gallery tour showing controls, navigation, and theme changes](docs/assets/fluent-gallery.gif)
+
+`vizkit::fluent` brings inputs, data collections, navigation, and feedback together in a Fluent 2-inspired Qt Widgets library with shared typography, spacing, and color tokens. Explore the controls with fictional data in the searchable `VizKitFluentGallery`, and switch between light and dark themes or cycle the accent colors live. [Fluent host guide](docs/fluent.md)
 
 ## Network topology
 
@@ -53,6 +60,18 @@ flowchart TB
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for more.
 
+## Fluent Gallery
+
+`VizKitFluentGallery` opens the component catalog with collapsible navigation.
+Press Ctrl+F to search and Enter to open the first match. The Settings entry
+controls reduced motion.
+Run `VizKitFluentGallery.exe --smoke <directory>` to capture the pages and
+interactive surfaces offscreen in both themes, or run
+`VizKitFluentGallery.exe --demo-tour <directory>` to capture the window tour
+as numbered PNG frames at 12 fps. The QuickStart executable shows a small
+host window with a text input and a live theme toggle.
+[Light preview](docs/assets/fluent-gallery-light.png) · [Dark preview](docs/assets/fluent-gallery-dark.png)
+
 ## Build and test
 
 Requirements: Windows x64, MSVC (Visual Studio 2017 or later Build Tools), Qt 5.12 (MSVC x64 kit, Widgets and Test), CMake 3.16 or later.
@@ -64,7 +83,7 @@ Build-and-Test.cmd
 
 The script finds the MSVC environment, configures a Release build in `build\` and runs CTest. The tests include offscreen runs of the enabled demos. Add `--bench` to run the topology effects and OrbitTrace history benchmarks. Demo executables are under `build\bin`.
 
-Both demos can write animation frames without a visible window:
+The Topology and OrbitTrace demos can write animation frames without a visible window:
 
 ```bat
 VizKitTopologyDemo.exe --capture-frames frames 96 12
@@ -89,8 +108,9 @@ auto* canvas = new vizkit::orbittrace::TrajectoryCanvas(parent);
 canvas->appendTrackSample(0, sample);   // GUI thread
 ```
 
-Both libraries are enabled by default. Set `VIZKIT_COMPONENT_TOPOLOGY` or
-`VIZKIT_COMPONENT_ORBITTRACE` to `OFF` before `add_subdirectory` to omit that component.
+The components are enabled by default. Set `VIZKIT_COMPONENT_TOPOLOGY`,
+`VIZKIT_COMPONENT_ORBITTRACE`, or `VIZKIT_COMPONENT_FLUENT` to `OFF` before
+`add_subdirectory` to omit a component.
 Standalone builds enable demos and tests by default. Embedded builds opt in with
 `VIZKIT_BUILD_EXAMPLES` and `VIZKIT_BUILD_TESTS`.
 Hosts enabling tests should call `enable_testing()` in their top-level CMake file.

@@ -1,8 +1,8 @@
 # VizKit architecture
 
-Both libraries expose Qt Widgets through C++14 headers in the `vizkit`
-namespace. Link `vizkit::topology` or `vizkit::orbittrace` from your host
-target. The demos use generated data and can render without a visible window.
+The libraries expose Qt Widgets through C++14 headers in the `vizkit`
+namespace. Link `vizkit::topology`, `vizkit::orbittrace`, or `vizkit::fluent`
+from your host target. The demos use generated data and can render offscreen.
 
 ## Network topology
 
@@ -42,3 +42,9 @@ a track idle after two seconds without an accepted sample. Host calls and
 drawing run on the GUI thread.
 
 See the [OrbitTrace host guide](orbittrace.md).
+
+## Fluent
+
+`vizkit::fluent` provides a shared token, painting, popup and motion foundation
+for Qt Widgets. The Gallery uses the library's NavigationView and creates
+examples through a component registry. [Fluent architecture and host APIs](fluent.md)

@@ -23,7 +23,7 @@ function(vizkit_add_demo_smoke component demo expected_result)
     endif()
 endfunction()
 
-set(components topology orbittrace)
+set(components topology orbittrace fluent)
 foreach(component IN LISTS components)
     string(TOUPPER "${component}" option_suffix)
     option(VIZKIT_COMPONENT_${option_suffix} "Build the ${component} widget" ON)

@@ -1,0 +1,57 @@
+set(fluent_headers
+    Fluent FluentTheme FluentTokens FluentStyleHelper FluentIcons FluentAnimation FluentControl
+    FluentPopupSurface FluentToolTip
+    FluentButton FluentToggleButton FluentSplitButton FluentHyperlink
+    FluentCheckBox FluentRadioButton FluentSwitch FluentSlider
+    FluentTextInput FluentPasswordBox FluentSearchBox FluentTextArea
+    FluentSpinBox FluentDoubleSpinBox FluentNumberBox
+    FluentProgressBar FluentProgressRing FluentSpinner
+    FluentBadge FluentTag FluentToken FluentAvatar FluentDivider FluentLabel
+    FluentItemRoles FluentEmptyState FluentSkeleton FluentListView FluentTreeView FluentDataGrid
+    FluentPagination FluentPagingProxyModel
+    FluentComboBox FluentAutoComplete FluentComboboxEdit
+    FluentMenu FluentMenuBar FluentCommandBar FluentToolBar
+    FluentNavigationView FluentTabView FluentPivot FluentBreadcrumb
+    FluentExpander FluentAccordion FluentCard FluentSplitter FluentScrollBar FluentScrollArea
+    FluentDialog FluentContentDialog FluentFlyout FluentTeachingTip FluentInfoBar FluentMessageBar FluentToast
+    FluentCalendar FluentDatePicker FluentTimePicker
+)
+list(TRANSFORM fluent_headers PREPEND "include/vizkit/fluent/")
+list(TRANSFORM fluent_headers APPEND ".h")
+vizkit_add_widget(fluent
+    ${fluent_headers}
+    src/foundation/FluentTokens.cpp
+    src/foundation/FluentTheme.cpp
+    src/foundation/FluentStyleHelper.cpp
+    src/foundation/FluentIcons.cpp
+    src/foundation/FluentAnimation.cpp
+    src/foundation/FluentControl.cpp
+    src/foundation/FluentPopupSurface.cpp
+    src/controls/Buttons.cpp
+    src/controls/Selection.cpp
+    src/controls/Editors.cpp
+    src/controls/SpinBoxes.cpp
+    src/controls/Progress.cpp
+    src/controls/Indicators.cpp
+    src/collections/CollectionPainting.cpp
+    src/collections/ListsAndTrees.cpp
+    src/collections/States.cpp
+    src/collections/DataGrid.cpp
+    src/collections/Pagination.cpp
+    src/collections/PickerPopup.cpp
+    src/collections/Pickers.cpp
+    src/commanding/Menus.cpp
+    src/commanding/CommandBar.cpp
+    src/layout/NavigationView.cpp
+    src/layout/TabsAndBreadcrumb.cpp
+    src/layout/CardsAndExpanders.cpp
+    src/layout/ScrollAndSplit.cpp
+    src/surfaces/DialogsAndFlyouts.cpp
+    src/surfaces/Messages.cpp
+    src/pickers/Calendar.cpp
+    src/pickers/DateTimePickers.cpp
+)
+set_target_properties(vizkit_fluent PROPERTIES AUTOMOC ON)
+if(MSVC)
+    target_compile_options(vizkit_fluent PRIVATE /W4)
+endif()
