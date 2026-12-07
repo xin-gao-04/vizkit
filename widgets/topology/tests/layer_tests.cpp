@@ -36,13 +36,22 @@ int main() {
     layer.setFlow(2,{p,0,false});
     const auto forward=frame(layer,510,Flows);
     CHECK(forward!=empty && frame(layer,510,Flows)==forward);
-    CHECK(frame(layer,950,Flows)!=forward);
+    const auto next=frame(layer,950,Flows);
+    CHECK(next!=forward);
+    const QRect viewport(0,0,200,170);
+    const auto flowRegion=layer.flowUpdateRegion(QTransform(),viewport);
+    CHECK(!flowRegion.isEmpty()&&!flowRegion.contains(QPoint(100,30)));
+    for(int y=0;y<viewport.height();++y)
+        for(int x=0;x<viewport.width();++x)
+            if(forward.pixel(x,y)!=next.pixel(x,y)) CHECK(flowRegion.contains(QPoint(x,y)));
+    CHECK(layer.flowUpdateRegion(QTransform::fromScale(.1,.1),viewport).isEmpty());
     layer.setFlow(2,{p,0,true});
     CHECK(frame(layer,510,Flows)!=forward);
     layer.setFlow(2,{p,440,false});
     CHECK(frame(layer,70,Flows)==forward);
     layer.removeFlow(2);
     CHECK(frame(layer,0,All)==empty);
+    CHECK(layer.flowUpdateRegion(QTransform(),viewport).isEmpty());
     QPainterPath split({10.,100.}); split.lineTo(30,100); split.moveTo(160,100); split.lineTo(180,100);
     layer.setFlow(2,{split,0,false});
     for(int t=0;t<2480;t+=23) CHECK(qAlpha(frame(layer,t,Flows).pixel(95,100))==0);

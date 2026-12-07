@@ -1,5 +1,6 @@
 #pragma once
 #include <vizkit/topology/Effects.h>
+#include <QRegion>
 #include <memory>
 
 namespace vizkit { namespace topology {
@@ -51,6 +52,8 @@ public:
     void clear();
     void paint(QPainter& painter, const QRectF& visible, qint64 playheadMs,
                unsigned parts = All) const;
+    // Logical viewport pixels that can be touched by animated flows.
+    QRegion flowUpdateRegion(const QTransform& sceneToViewport, const QRect& viewport) const;
 
 private:
     struct State;

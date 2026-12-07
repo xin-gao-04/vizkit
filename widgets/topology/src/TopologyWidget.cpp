@@ -31,7 +31,12 @@ public:
     std::function<void(QPainter*,const QRectF&)> backdrop;
     QVector<QRectF> zones;
     void fit() { resetTransform(); fitInView(scene()->sceneRect(), Qt::KeepAspectRatio); }
+    quint64 paintCount() const { return paintCount_; }
 protected:
+    void paintEvent(QPaintEvent* event) override {
+        QGraphicsView::paintEvent(event);
+        ++paintCount_;
+    }
     void wheelEvent(QWheelEvent* e) override {
         const qreal z = std::pow(1.0014, e->angleDelta().y());
         const qreal s = transform().m11();
@@ -51,6 +56,8 @@ protected:
         for(const auto& zone:zones) if(r.intersects(zone)) p->drawRect(zone);
         if(backdrop) backdrop(p,r);
     }
+private:
+    quint64 paintCount_=0;
 };
 
 
@@ -233,7 +240,7 @@ class TopologyWidget::View final : public QWidget {
     QTimer renderTimer;
     QElapsedTimer clock;
     qint64 playheadMs=0,lastFrame=0,rateStart=0;
-    quint64 ticks=0,rateTicks=0,rateReceived=0,nextId=1;
+    quint64 ticks=0,ratePaints=0,rateReceived=0,nextId=1;
     double renderRate=0,receiveRate=0;
     bool paused=false;
     std::shared_ptr<const NetworkSnapshot> shown;
@@ -538,16 +545,21 @@ class TopologyWidget::View final : public QWidget {
         vizkit::topology::SnapshotBuffer::Counters counters;
         if(now-rateStart>=300&&receiver.buffer().tryCounters(counters)) {
             const double seconds=(now-rateStart)*.001;
-            renderRate=(ticks-rateTicks)/seconds;
+            const auto paintCount=canvas->paintCount();
+            renderRate=(paintCount-ratePaints)/seconds;
             receiveRate=(counters.received-rateReceived)/seconds;
             rateStart=now;
-            rateTicks=ticks;
+            ratePaints=paintCount;
             rateReceived=counters.received;
         }
         readout->setText(QString("Render %1 fps     Receive %2 msg/s     Snapshot v%3     Sim time %4")
             .arg(renderRate,0,'f',1).arg(receiveRate,0,'f',1).arg(shown?shown->version:0)
             .arg(shown?shown->simulatedTime:0.,0,'f',0));
-        if(!paused&&showFlow->isChecked()) canvas->viewport()->update();
+        if(!paused&&showFlow->isChecked()) {
+            auto* viewport=canvas->viewport();
+            const auto dirty=effects.flowUpdateRegion(canvas->viewportTransform(),viewport->rect());
+            if(!dirty.isEmpty()) viewport->update(dirty);
+        }
     }
 
     static QLabel* label(const QString& text,int size,int weight=400) {
@@ -908,9 +920,15 @@ bool TopologyWidget::View::smoke(const QString& dir) {
     const double target=1000./renderTimer.interval();
     CHECK(std::abs(fast.render-target)<=target*.25&&std::abs(slow.render-target)<=target*.25&&
           std::abs(fast.render-slow.render)<=slow.render*.25&&fast.receive>=210&&slow.receive>=3&&slow.receive<=14);
-    report<<"Render rate independence: PASS | 20 ms: "<<fast.render<<" ticks/s ("<<fast.ticks<<"), "
+    report<<"Render timer independence: PASS | 20 ms: "<<fast.render<<" ticks/s ("<<fast.ticks<<"), "
           <<fast.receive<<" msg/s ("<<fast.messages<<") | 1000 ms: "<<slow.render<<" ticks/s ("<<slow.ticks
           <<"), "<<slow.receive<<" msg/s ("<<slow.messages<<") | render "<<renderTimer.interval()<<" ms\n";
+    showFlow->setChecked(false);
+    waitForFrames(400);
+    const auto idlePaints=canvas->paintCount(), idleTicks=ticks;
+    waitForFrames(650);
+    CHECK(ticks>idleTicks&&canvas->paintCount()==idlePaints&&renderRate==0.);
+    report<<"Paint rate: PASS | idle viewport reported 0 fps while render ticks continued\n";
     report<<"UI smoke passed (7 network views and 3 stress layouts).\n";
 #undef CHECK
     return true;

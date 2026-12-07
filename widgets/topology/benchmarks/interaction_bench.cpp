@@ -144,6 +144,14 @@ bool flow()
             toggle->setChecked(false);
     }
     QApplication::processEvents();
+    // Allow the first timer tick to install the receiver's initial snapshot.
+    QEventLoop warmup;
+    QTimer::singleShot(100, &warmup, &QEventLoop::quit);
+    warmup.exec();
+    const double fitScale = view->transform().m11();
+    if (fitScale < .45)
+        view->scale(.45 / fitScale, .45 / fitScale);
+    QApplication::processEvents();
     PaintProbe probe;
     view->viewport()->installEventFilter(&probe);
     QEventLoop loop;
@@ -151,7 +159,8 @@ bool flow()
     loop.exec();
     if (probe.frames <= 5)
         return false;
-    std::printf("Flow viewport %dx%d logical pixels\n", view->viewport()->width(), view->viewport()->height());
+    std::printf("Flow viewport %dx%d logical pixels, scale %.3f\n",
+                view->viewport()->width(), view->viewport()->height(), view->transform().m11());
     probe.area.report("topology_flow_viewport_paint_area", "px2");
     return true;
 }

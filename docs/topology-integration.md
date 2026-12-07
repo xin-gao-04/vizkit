@@ -45,6 +45,9 @@ Call their methods on the GUI thread with scene-space positions and paths.
 
 EffectLayer caches halo brushes and flattened flow paths. Painting skips
 out-of-view geometry, and markers move by arc length along the cache.
+`flowUpdateRegion` maps animated paths to logical viewport pixels so an
+animation timer can repaint their union. The topology view's render rate
+counts completed viewport paints.
 Heat combines contributions using a maximum. Each tile tracks the contributors
 that can affect it. A local change recomputes the old and new footprints using
 their tile contributors, and a padded raster keeps sample positions stable

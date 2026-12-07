@@ -44,6 +44,10 @@ struct EffectLayer::State {
     QMap<quint64,Track> flows;
     QBrush trails[3];
     QBrush marker;
+    QTransform flowTransform;
+    QRect flowViewport;
+    QRegion flowRegion;
+    bool flowRegionDirty = true;
     explicit State(const EffectStyle& s) : style(s), marker(s.flowColor) {
         for(int i=0;i<3;++i) trails[i]=QBrush(fade(s.flowColor,81-(i+1)*18));
         style.trailDots=qBound(0,style.trailDots,3);
@@ -98,10 +102,38 @@ void EffectLayer::setFlow(quint64 id, const Flow& spec) {
     }
     if(track.length<1 || !std::isfinite(track.length)) {removeFlow(id); return;}
     data_->flows.insert(id,std::move(track));
+    data_->flowRegionDirty=true;
 }
 void EffectLayer::removeHalo(quint64 id) {data_->halos.remove(id);}
-void EffectLayer::removeFlow(quint64 id) {data_->flows.remove(id);}
-void EffectLayer::clear() {data_->halos.clear(); data_->flows.clear();}
+void EffectLayer::removeFlow(quint64 id) {
+    if(data_->flows.remove(id)) data_->flowRegionDirty=true;
+}
+void EffectLayer::clear() {
+    data_->halos.clear();
+    data_->flows.clear();
+    data_->flowRegionDirty=true;
+}
+
+QRegion EffectLayer::flowUpdateRegion(const QTransform& sceneToViewport, const QRect& viewport) const
+{
+    auto& state = *data_;
+    if (!state.flowRegionDirty && state.flowTransform == sceneToViewport && state.flowViewport == viewport)
+        return state.flowRegion;
+    state.flowRegionDirty = false;
+    state.flowTransform = sceneToViewport;
+    state.flowViewport = viewport;
+    state.flowRegion = {};
+    const auto lod = QStyleOptionGraphicsItem::levelOfDetailFromTransform(sceneToViewport);
+    if (lod < .20 || viewport.isEmpty())
+        return {};
+    const qreal radius = qMax(qreal(4.5), state.style.markerRadius) / lod;
+    for (const auto& flow : qAsConst(state.flows)) {
+        const auto path = flow.bounds.adjusted(-radius, -radius, radius, radius);
+        const auto pixels = sceneToViewport.mapRect(path).adjusted(-2, -2, 2, 2);
+        state.flowRegion += pixels.intersected(QRectF(viewport)).toAlignedRect();
+    }
+    return state.flowRegion;
+}
 
 void EffectLayer::paint(QPainter& p,const QRectF& visible,qint64 time,unsigned parts) const {
     const auto lod=QStyleOptionGraphicsItem::levelOfDetailFromTransform(p.worldTransform());
