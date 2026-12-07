@@ -270,7 +270,9 @@ Set `unitCategory` and optionally `unit` on a numeric
 entry such as `Q_CLASSINFO("unit:distance", "length:km")` next to
 `Q_PROPERTY(double distance ...)`. The hint works with inherited properties.
 Keep the property value and descriptor minimum, maximum and step in the
-base unit. `propertyEdited` reports values in that unit.
+base unit. `propertyEdited` reports values in that unit. Multi-object rows
+require a shared unit category. Integer types wider than the precision of a
+`double` use an exact decimal text field labeled with the base unit.
 
 `FluentRangeSlider` selects an integer interval. Set the bounds with
 `setRange()`, the selected endpoints with `setValues()`, and the required

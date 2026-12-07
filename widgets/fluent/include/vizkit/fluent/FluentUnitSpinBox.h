@@ -54,6 +54,7 @@ private:
 
     FluentUnitCategory category_;
     QString unit_;
+    QString displayedUnit_;
     QString displayedText_;
     QPointer<QLabel> unitLabel_;
     double value_ = 0.0;

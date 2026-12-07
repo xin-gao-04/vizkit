@@ -73,6 +73,7 @@ private:
     qreal availableWidth() const;
     qreal trackY() const;
     qint64 deltaForPixels(qreal pixels) const;
+    qint64 draggedValue(int initial, qreal pixels) const;
     void placeHandles();
     void applyValues(int lower, int upper);
     void moveHandle(bool upper, qint64 value);
@@ -88,6 +89,9 @@ private:
     int maximum_ = 100;
     int lower_ = 0;
     int upper_ = 100;
+    int notifiedLower_ = lower_;
+    int notifiedUpper_ = upper_;
+    quint64 valueRevision_ = 0;
     int step_ = 1;
     int minimumGap_ = 0;
     int tickInterval_ = 0;

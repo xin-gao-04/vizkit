@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QSignalSpy>
 #include <QTest>
@@ -33,12 +35,15 @@ private slots:
     void conversions();
     void customCategory();
     void steppingAndScrub();
+    void displayOverflow();
+    void deletionFromSignals();
     void propertyGrid();
+    void exactIntegerProperty();
     void objectHint();
     void themeAndPerformance();
 };
 
-static void enter(FluentUnitSpinBox* spin, const char* text)
+static void enter(QLineEdit* spin, const char* text)
 {
     spin->selectAll();
     QTest::keyClicks(spin, text);
@@ -108,6 +113,10 @@ void UnitSpinBoxTests::customCategory()
     }};
     QVERIFY(FluentUnitTable::registerCategory(custom));
     QVERIFY(!FluentUnitTable::registerCategory(custom));
+    auto ambiguous = custom;
+    ambiguous.name = QStringLiteral("ambiguous-temperature-test");
+    ambiguous.units[2].aliases.append(QStringLiteral("CeLsIuS"));
+    QVERIFY(!FluentUnitTable::registerCategory(ambiguous));
 
     FluentUnitSpinBox spin;
     spin.setUnitCategory(custom.name);
@@ -166,6 +175,55 @@ void UnitSpinBoxTests::steppingAndScrub()
     QCOMPARE(changes.size(), 6);
 }
 
+void UnitSpinBoxTests::displayOverflow()
+{
+    FluentUnitSpinBox spin;
+    spin.setDisplayUnit(QStringLiteral("mm"));
+    spin.setValue(1e308);
+    const auto* label = qobject_cast<QLabel*>(spin.contentAfter());
+    QVERIFY(label);
+    QCOMPARE(label->text(), QStringLiteral("m"));
+    QCOMPARE(spin.text().toDouble(), 1e308);
+    enter(&spin, "10");
+    QCOMPARE(spin.value(), 10.0);
+    QCOMPARE(label->text(), QStringLiteral("mm"));
+    QCOMPARE(spin.text(), QStringLiteral("10000.00"));
+}
+
+void UnitSpinBoxTests::deletionFromSignals()
+{
+    QPointer<FluentUnitSpinBox> spin = new FluentUnitSpinBox;
+    connect(spin, &FluentUnitSpinBox::textChanged, this, [spin] { delete spin.data(); });
+    spin->setValue(1.0);
+    QVERIFY(spin.isNull());
+
+    spin = new FluentUnitSpinBox;
+    spin->setValidation(FluentValidation::Error);
+    connect(spin, &FluentUnitSpinBox::validationChanged, this, [spin] { delete spin.data(); });
+    spin->setValue(1.0);
+    QVERIFY(spin.isNull());
+
+    for (bool wheel : {false, true}) {
+        spin = new FluentUnitSpinBox;
+        spin->show();
+        spin->setFocus();
+        QTRY_VERIFY(spin && spin->hasFocus());
+        QSignalSpy finished(spin, &QLineEdit::editingFinished);
+        connect(spin, &FluentUnitSpinBox::valueChanged, this, [spin] { delete spin.data(); });
+        if (wheel) {
+            const auto center = spin->rect().center();
+            QWheelEvent event(center, spin->mapToGlobal(center), QPoint(), QPoint(0, 120),
+                              Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(spin, &event);
+        } else {
+            QKeyEvent event(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+            QApplication::sendEvent(spin, &event);
+        }
+        QVERIFY(spin.isNull());
+        QVERIFY(finished.isEmpty());
+    }
+}
+
 void UnitSpinBoxTests::propertyGrid()
 {
     FluentPropertyDescriptor distance;
@@ -200,11 +258,16 @@ void UnitSpinBoxTests::propertyGrid()
 
     auto other = distance;
     other.value = 1800.0;
+    other.unit = QStringLiteral("m");
     grid.setPropertySets({{distance}, {other}});
     QTRY_VERIFY(grid.findChild<FluentUnitSpinBox*>() && grid.findChild<FluentUnitSpinBox*>()->text().isEmpty());
     enter(grid.findChild<FluentUnitSpinBox*>(), "1.20 km");
     QCOMPARE(grid.values(distance.id), QVariantList({1200.0, 1200.0}));
     QCOMPARE(edited.size(), 3);
+    other.unitCategory = QStringLiteral("time");
+    other.unit = QStringLiteral("s");
+    grid.setPropertySets({{distance}, {other}});
+    QVERIFY(grid.propertyIds().isEmpty());
 
     distance.id = QStringLiteral("unsigned-distance");
     distance.value = QVariant::fromValue(uint(1200));
@@ -214,8 +277,54 @@ void UnitSpinBoxTests::propertyGrid()
     QTRY_VERIFY(grid.findChild<QWidget*>(rowName));
     auto* unsignedSpin = grid.findChild<QWidget*>(rowName)->findChild<FluentUnitSpinBox*>();
     QVERIFY(unsignedSpin);
+    QVERIFY(!grid.setValue(distance.id, 4000u));
+    QCOMPARE(grid.value(distance.id), QVariant::fromValue(uint(1200)));
+    enter(unsignedSpin, "4 km");
+    QCOMPARE(grid.value(distance.id), QVariant::fromValue(uint(3000)));
     enter(unsignedSpin, "-1 km");
     QCOMPARE(grid.value(distance.id), QVariant::fromValue(uint(0)));
+
+    distance.id = QStringLiteral("short-distance");
+    distance.value = QVariant::fromValue(short(1200));
+    grid.setProperties({distance});
+    const auto shortRow = QStringLiteral("fluent-property-short-distance");
+    QTRY_VERIFY(grid.findChild<QWidget*>(shortRow));
+    auto* shortSpin = grid.findChild<QWidget*>(shortRow)->findChild<FluentUnitSpinBox*>();
+    QVERIFY(shortSpin);
+    QVERIFY(!grid.setValue(distance.id, QVariant::fromValue(short(4000))));
+    QVERIFY(!grid.setValue(distance.id, 65536));
+    QCOMPARE(grid.value(distance.id).value<short>(), short(1200));
+    enter(shortSpin, "2 km");
+    QCOMPARE(grid.value(distance.id).value<short>(), short(2000));
+}
+
+void UnitSpinBoxTests::exactIntegerProperty()
+{
+    FluentPropertyDescriptor distance;
+    distance.id = QStringLiteral("distance");
+    distance.unitCategory = QStringLiteral("length");
+    distance.unit = QStringLiteral("km");
+    distance.value = QVariant::fromValue(9007199254740993LL);
+    distance.maximum = QVariant::fromValue(9007199254740994LL);
+    FluentPropertyGrid grid;
+    grid.setProperties({distance});
+    grid.resize(520, 240);
+    grid.show();
+    QTRY_VERIFY(grid.findChild<QWidget*>(QStringLiteral("fluent-property-distance")));
+    auto* row = grid.findChild<QWidget*>(QStringLiteral("fluent-property-distance"));
+    auto* text = row->findChild<FluentTextInput*>();
+    QVERIFY(text);
+    QVERIFY(!row->findChild<FluentUnitSpinBox*>());
+    QCOMPARE(text->text(), QStringLiteral("9007199254740993"));
+    QSignalSpy edited(&grid, &FluentPropertyGrid::propertyEdited);
+    enter(text, "9007199254740994");
+    QCOMPARE(grid.value(distance.id).toLongLong(), 9007199254740994LL);
+    QCOMPARE(edited.size(), 1);
+    QCOMPARE(edited.first().at(1).toLongLong(), 9007199254740993LL);
+    QCOMPARE(edited.first().at(2).toLongLong(), 9007199254740994LL);
+    enter(text, "9007199254740995");
+    QCOMPARE(text->text(), QStringLiteral("9007199254740994"));
+    QCOMPARE(edited.size(), 1);
 }
 
 void UnitSpinBoxTests::objectHint()

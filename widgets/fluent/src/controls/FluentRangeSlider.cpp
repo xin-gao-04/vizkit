@@ -2,18 +2,107 @@
 #include <vizkit/fluent/FluentControl.h>
 
 #include "ControlPainting.h"
+#include <QAccessibleWidget>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMouseEvent>
+#include <QPointer>
 #include <utility>
 
 namespace vizkit { namespace fluent {
 using namespace detail;
 
+namespace {
+
+class RangeHandle : public QWidget
+{
+    Q_OBJECT
+
+public:
+    RangeHandle(FluentRangeSlider* slider, bool upper)
+        : QWidget(slider), slider(slider), upper(upper) {}
+
+    FluentRangeSlider* const slider;
+    const bool upper;
+};
+
+#ifndef QT_NO_ACCESSIBILITY
+class AccessibleRangeHandle : public QAccessibleWidget, public QAccessibleValueInterface
+{
+public:
+    explicit AccessibleRangeHandle(RangeHandle* handle)
+        : QAccessibleWidget(handle, QAccessible::Slider), handle_(handle) {}
+
+    void* interface_cast(QAccessible::InterfaceType type) override
+    {
+        if (type == QAccessible::ValueInterface)
+            return static_cast<QAccessibleValueInterface*>(this);
+        return QAccessibleWidget::interface_cast(type);
+    }
+
+    QVariant currentValue() const override
+    {
+        const auto* slider = handle_->slider;
+        return handle_->upper ? slider->upperValue() : slider->lowerValue();
+    }
+
+    void setCurrentValue(const QVariant& value) override
+    {
+        bool ok = false;
+        const int endpoint = value.toInt(&ok);
+        if (!ok || !handle_->isEnabled())
+            return;
+        if (handle_->upper)
+            handle_->slider->setUpperValue(endpoint);
+        else
+            handle_->slider->setLowerValue(endpoint);
+    }
+
+    QVariant minimumValue() const override
+    {
+        const auto* slider = handle_->slider;
+        return handle_->upper ? slider->lowerValue() + slider->minimumGap() : slider->minimum();
+    }
+
+    QVariant maximumValue() const override
+    {
+        const auto* slider = handle_->slider;
+        return handle_->upper ? slider->maximum() : slider->upperValue() - slider->minimumGap();
+    }
+
+    QVariant minimumStepSize() const override { return handle_->slider->singleStep(); }
+
+private:
+    RangeHandle* const handle_;
+};
+
+QAccessibleInterface* accessibleRangeHandle(const QString& name, QObject* object)
+{
+    if (name == QLatin1String(RangeHandle::staticMetaObject.className()))
+        return new AccessibleRangeHandle(static_cast<RangeHandle*>(object));
+    return nullptr;
+}
+
+void notifyAccessibleValue(QWidget* handle, int value)
+{
+    QAccessibleValueChangeEvent event(handle, value);
+    QAccessible::updateAccessibility(&event);
+}
+#endif
+
+} // namespace
+
 FluentRangeSlider::FluentRangeSlider(QWidget* parent)
-    : QWidget(parent), lowerHandle_(new QWidget(this)), upperHandle_(new QWidget(this)),
+    : QWidget(parent), lowerHandle_(new RangeHandle(this, false)), upperHandle_(new RangeHandle(this, true)),
       control_(new FluentControl(this))
 {
+#ifndef QT_NO_ACCESSIBILITY
+    static const bool factoryInstalled = [] {
+        QAccessible::installFactory(accessibleRangeHandle);
+        return true;
+    }();
+    Q_UNUSED(factoryInstalled);
+#endif
     setAccessibleName(tr("Range slider"));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     lowerHandle_->setAccessibleName(tr("Lower value"));
@@ -76,20 +165,40 @@ void FluentRangeSlider::moveHandle(bool upper, qint64 value)
 
 void FluentRangeSlider::applyValues(int lower, int upper)
 {
-    const bool lowerChanged = lower_ != lower;
-    const bool upperChanged = upper_ != upper;
+    const bool changed = lower_ != lower || upper_ != upper;
+    if (changed)
+        ++valueRevision_;
+    const auto revision = valueRevision_;
     lower_ = lower;
     upper_ = upper;
-    lowerHandle_->setAccessibleDescription(locale().toString(lower));
-    upperHandle_->setAccessibleDescription(locale().toString(upper));
     placeHandles();
     update();
-    if (lowerChanged)
+    if (!changed)
+        return;
+
+    const QPointer<FluentRangeSlider> guard(this);
+    // A nested update owns the remaining notifications, including a pending endpoint.
+    if (notifiedLower_ != lower) {
+        notifiedLower_ = lower;
         emit lowerValueChanged(lower);
-    if (upperChanged)
+#ifndef QT_NO_ACCESSIBILITY
+        if (guard && lower_ == lower)
+            notifyAccessibleValue(lowerHandle_, lower);
+#endif
+        if (!guard || revision != valueRevision_)
+            return;
+    }
+    if (notifiedUpper_ != upper) {
+        notifiedUpper_ = upper;
         emit upperValueChanged(upper);
-    if (lowerChanged || upperChanged)
-        emit rangeChanged(lower, upper);
+#ifndef QT_NO_ACCESSIBILITY
+        if (guard && upper_ == upper)
+            notifyAccessibleValue(upperHandle_, upper);
+#endif
+        if (!guard || revision != valueRevision_)
+            return;
+    }
+    emit rangeChanged(lower, upper);
 }
 
 void FluentRangeSlider::setTickInterval(int interval)
@@ -186,6 +295,19 @@ qint64 FluentRangeSlider::deltaForPixels(qreal pixels) const
     return layoutDirection() == Qt::RightToLeft ? -delta : delta;
 }
 
+qint64 FluentRangeSlider::draggedValue(int initial, qreal pixels) const
+{
+    if (availableWidth() == 0 || pixels == 0)
+        return initial;
+    const auto target = position(initial) + pixels;
+    const bool rtl = layoutDirection() == Qt::RightToLeft;
+    if (target <= position(rtl ? maximum_ : minimum_) + 0.5)
+        return rtl ? maximum_ : minimum_;
+    if (target >= position(rtl ? minimum_ : maximum_) - 0.5)
+        return rtl ? minimum_ : maximum_;
+    return initial + deltaForPixels(pixels);
+}
+
 void FluentRangeSlider::placeHandles()
 {
     lowerHandle_->setGeometry(handleRect(lower_).toAlignedRect());
@@ -228,19 +350,30 @@ void FluentRangeSlider::paintLabels(QPainter& painter, qreal lowerX, qreal upper
         return qMakePair(label, QRectF(qBound(0.0, x - wide / 2.0, qreal(width() - wide)), 0, wide, labelHeight()));
     };
     auto left = rectFor(lower_, lowerX);
+    const auto drawLabel = [&](const QPair<QString, QRectF>& label) {
+        painter.drawText(label.second, Qt::AlignCenter, Draw::elide(metrics, label.first, label.second.width()));
+    };
+    if (lower_ == upper_) {
+        drawLabel(left);
+        return;
+    }
     auto right = rectFor(upper_, upperX);
     if (layoutDirection() == Qt::RightToLeft)
         qSwap(left, right);
     if (left.second.intersects(right.second)) {
-        const qreal middle = (lowerX + upperX) / 2.0;
-        const auto gap = space(S::Xxs);
-        left.second.moveRight(middle - gap);
+        const qreal gap = space(S::Xxs);
+        const qreal available = qMax(0.0, width() - gap);
+        const qreal leftWidth = qMin(left.second.width(), available - qMin(right.second.width(), available / 2));
+        const qreal rightWidth = qMin(right.second.width(), available - leftWidth);
+        const qreal middle = qBound(leftWidth, (lowerX + upperX - gap) / 2,
+                                    qMax(leftWidth, available - rightWidth));
+        left.second.setWidth(leftWidth);
+        left.second.moveRight(middle);
+        right.second.setWidth(rightWidth);
         right.second.moveLeft(middle + gap);
     }
-    for (const auto& label : {left, right}) {
-        const auto bounds = label.second.intersected(rect());
-        painter.drawText(bounds, Qt::AlignCenter, Draw::elide(metrics, label.first, bounds.width()));
-    }
+    drawLabel(left);
+    drawLabel(right);
 }
 
 void FluentRangeSlider::paintEvent(QPaintEvent*)
@@ -321,6 +454,8 @@ void FluentRangeSlider::mousePressEvent(QMouseEvent* event)
         QWidget::mousePressEvent(event);
         return;
     }
+    event->accept();
+    const QPointer<FluentRangeSlider> guard(this);
     const auto point = event->localPos();
     const auto lower = handleRect(lower_);
     const auto upper = handleRect(upper_);
@@ -342,19 +477,17 @@ void FluentRangeSlider::mousePressEvent(QMouseEvent* event)
                               qAbs(point.x() - upper.center().x()) < qAbs(point.x() - lower.center().x());
         drag_ = useUpper ? Drag::Upper : Drag::Lower;
         (useUpper ? upperHandle_ : lowerHandle_)->setFocus(Qt::MouseFocusReason);
+        if (!guard)
+            return;
         if (!onLower && !onUpper) {
             const auto value = useUpper ? upper_ : lower_;
-            if (point.x() <= left && point.x() <= qMin(position(minimum_), position(maximum_)))
-                moveHandle(useUpper, layoutDirection() == Qt::RightToLeft ? maximum_ : minimum_);
-            else if (point.x() >= right && point.x() >= qMax(position(minimum_), position(maximum_)))
-                moveHandle(useUpper, layoutDirection() == Qt::RightToLeft ? minimum_ : maximum_);
-            else
-                moveHandle(useUpper, qint64(value) + deltaForPixels(point.x() - position(value)));
+            moveHandle(useUpper, draggedValue(value, point.x() - position(value)));
+            if (!guard)
+                return;
             dragLower_ = lower_;
             dragUpper_ = upper_;
         }
     }
-    event->accept();
     update();
 }
 
@@ -362,33 +495,43 @@ void FluentRangeSlider::mouseMoveEvent(QMouseEvent* event)
 {
     if (drag_ == Drag::None || !event->buttons().testFlag(Qt::LeftButton))
         return;
-    const auto delta = deltaForPixels(event->localPos().x() - dragX_);
-    if (drag_ == Drag::Overlap && delta != 0) {
-        drag_ = delta > 0 ? Drag::Upper : Drag::Lower;
+    event->accept();
+    const auto pixels = event->localPos().x() - dragX_;
+    const auto target = draggedValue(dragLower_, pixels);
+    if (drag_ == Drag::Overlap && target != dragLower_) {
+        drag_ = target > dragLower_ ? Drag::Upper : Drag::Lower;
+        const QPointer<FluentRangeSlider> guard(this);
         (drag_ == Drag::Upper ? upperHandle_ : lowerHandle_)->setFocus(Qt::MouseFocusReason);
+        if (!guard)
+            return;
     }
     if (drag_ == Drag::Range) {
+        const auto delta = deltaForPixels(pixels);
         const auto limited = qBound(qint64(minimum_) - dragLower_, delta, qint64(maximum_) - dragUpper_);
         setValues(int(dragLower_ + limited), int(dragUpper_ + limited));
     } else if (drag_ == Drag::Upper) {
-        moveHandle(true, dragUpper_ + delta);
+        moveHandle(true, draggedValue(dragUpper_, pixels));
     } else if (drag_ == Drag::Lower) {
-        moveHandle(false, dragLower_ + delta);
+        moveHandle(false, target);
     }
-    event->accept();
 }
 
 void FluentRangeSlider::mouseReleaseEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton && drag_ != Drag::None) {
+        event->accept();
+        const QPointer<FluentRangeSlider> guard(this);
         if (drag_ == Drag::Overlap)
             lowerHandle_->setFocus(Qt::MouseFocusReason);
+        if (!guard)
+            return;
         drag_ = Drag::None;
         update();
-        event->accept();
         return;
     }
     QWidget::mouseReleaseEvent(event);
 }
 
 }} // namespace vizkit::fluent
+
+#include "FluentRangeSlider.moc"

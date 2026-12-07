@@ -2,11 +2,17 @@
 
 #include <QHash>
 #include <QRegularExpression>
-#include <QSet>
+#include <QReadWriteLock>
 #include <cmath>
 
 namespace vizkit { namespace fluent {
 namespace {
+
+QReadWriteLock& categoryLock()
+{
+    static QReadWriteLock lock;
+    return lock;
+}
 
 QHash<QString, FluentUnitCategory>& categories()
 {
@@ -100,20 +106,35 @@ bool FluentUnitCategory::parse(const QString& text, const QString& defaultUnit, 
 
 bool FluentUnitTable::registerCategory(const FluentUnitCategory& category)
 {
-    auto& table = categories();
-    if (category.name.isEmpty() || category.name.trimmed() != category.name || table.contains(category.name))
+    if (category.name.isEmpty() || category.name.trimmed() != category.name)
         return false;
-    QSet<QString> symbols;
+    QHash<QString, int> symbols;
+    QHash<QString, int> aliases;
     bool hasBaseUnit = false;
-    for (const auto& unit : category.units) {
+    for (int i = 0; i < category.units.size(); ++i) {
+        const auto& unit = category.units[i];
         if (unit.symbol.isEmpty() || unit.symbol.trimmed() != unit.symbol || symbols.contains(unit.symbol) ||
             unit.factor <= 0.0 || !std::isfinite(unit.factor) || !std::isfinite(unit.offset))
             return false;
-        symbols.insert(unit.symbol);
+        symbols.insert(unit.symbol, i);
+        for (const auto& alias : unit.aliases) {
+            const auto key = alias.toCaseFolded();
+            if (alias.isEmpty() || alias.trimmed() != alias || aliases.value(key, i) != i)
+                return false;
+            aliases.insert(key, i);
+        }
         if (unit.symbol == category.baseUnit)
             hasBaseUnit = unit.factor == 1.0 && unit.offset == 0.0;
     }
     if (!hasBaseUnit)
+        return false;
+    for (auto symbol = symbols.cbegin(); symbol != symbols.cend(); ++symbol) {
+        if (aliases.value(symbol.key().toCaseFolded(), symbol.value()) != symbol.value())
+            return false;
+    }
+    const QWriteLocker lock(&categoryLock());
+    auto& table = categories();
+    if (table.contains(category.name))
         return false;
     table.insert(category.name, category);
     return true;
@@ -121,6 +142,7 @@ bool FluentUnitTable::registerCategory(const FluentUnitCategory& category)
 
 FluentUnitCategory FluentUnitTable::category(const QString& name)
 {
+    const QReadLocker lock(&categoryLock());
     return categories().value(name);
 }
 

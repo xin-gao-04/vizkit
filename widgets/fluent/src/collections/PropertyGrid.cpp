@@ -78,7 +78,8 @@ QString propertyName(const Descriptor& descriptor)
 
 bool compatible(const Descriptor& a, const Descriptor& b)
 {
-    if (a.value.userType() != b.value.userType() || a.options.size() != b.options.size())
+    if (a.value.userType() != b.value.userType() || a.options.size() != b.options.size() ||
+        a.unitCategory != b.unitCategory)
         return false;
     for (int i = 0; i < a.options.size(); ++i) {
         if (a.options[i].text != b.options[i].text ||
@@ -139,12 +140,14 @@ QPair<Number, Number> numericRange(const Descriptor& descriptor)
 template<class Number>
 QPair<double, double> unitNumberLimits()
 {
-    const double minimum = double(std::numeric_limits<Number>::lowest());
-    const double maximum = double(std::numeric_limits<Number>::max());
-    constexpr bool wideInteger = std::numeric_limits<Number>::is_integer &&
-                                 std::numeric_limits<Number>::digits > std::numeric_limits<double>::digits;
-    // A wide integer maximum rounds up to the next power of two as a double.
-    return {minimum, wideInteger ? std::nextafter(maximum, 0.0) : maximum};
+    return {double(std::numeric_limits<Number>::lowest()), double(std::numeric_limits<Number>::max())};
+}
+
+bool needsExactIntegerEditor(int type)
+{
+    return type == QMetaType::LongLong || type == QMetaType::ULongLong ||
+           (std::numeric_limits<unsigned long>::digits > std::numeric_limits<double>::digits &&
+            (type == QMetaType::Long || type == QMetaType::ULong));
 }
 
 QPair<double, double> unitNumberLimits(int type)
@@ -154,8 +157,6 @@ QPair<double, double> unitNumberLimits(int type)
     case QMetaType::Float: return unitNumberLimits<float>();
     case QMetaType::Int: return unitNumberLimits<int>();
     case QMetaType::UInt: return unitNumberLimits<uint>();
-    case QMetaType::LongLong: return unitNumberLimits<qlonglong>();
-    case QMetaType::ULongLong: return unitNumberLimits<qulonglong>();
     case QMetaType::Long: return unitNumberLimits<long>();
     case QMetaType::ULong: return unitNumberLimits<ulong>();
     case QMetaType::Short: return unitNumberLimits<short>();
@@ -167,13 +168,35 @@ QPair<double, double> unitNumberLimits(int type)
     }
 }
 
+template<class Number>
+bool inExactRange(const Descriptor& descriptor, const QVariant& number)
+{
+    const auto range = numericRange<Number>(descriptor);
+    const auto value = number.value<Number>();
+    return value >= range.first && value <= range.second;
+}
+
 bool inRange(const Descriptor& descriptor, const QVariant& number)
 {
-    if (number.userType() == QMetaType::Int) {
-        const auto range = numericRange<int>(descriptor);
-        return number.toInt() >= range.first && number.toInt() <= range.second;
+    const auto type = number.userType();
+    switch (type) {
+    case QMetaType::LongLong: return inExactRange<qlonglong>(descriptor, number);
+    case QMetaType::ULongLong: return inExactRange<qulonglong>(descriptor, number);
+    case QMetaType::Long:
+        if (needsExactIntegerEditor(type))
+            return inExactRange<long>(descriptor, number);
+        break;
+    case QMetaType::ULong:
+        if (needsExactIntegerEditor(type))
+            return inExactRange<ulong>(descriptor, number);
+        break;
+    case QMetaType::Int:
+        if (descriptor.unitCategory.isEmpty())
+            return inExactRange<int>(descriptor, number);
+        break;
+    default: break;
     }
-    if (number.userType() == QMetaType::Double || number.userType() == QMetaType::Float) {
+    if (unitNumberLimits(type).second > 0.0) {
         const auto range = numericRange<double>(descriptor);
         const auto value = number.toDouble();
         return std::isfinite(value) && value >= range.first && value <= range.second;
@@ -907,6 +930,8 @@ void FluentPropertyGrid::Impl::createEditor(const QString& id, const Row& row)
     const auto& descriptor = row.descriptor;
     const auto type = descriptor.value.userType();
     const auto name = propertyName(descriptor);
+    const auto units = descriptor.unitCategory.isEmpty() ? FluentUnitCategory{} :
+                       FluentUnitTable::category(descriptor.unitCategory);
     Editor editor{new QWidget(tree->viewport()), {}};
     editor.widget->setObjectName(QStringLiteral("fluent-property-") + id);
     editor.widget->setToolTip(descriptor.description);
@@ -938,8 +963,12 @@ void FluentPropertyGrid::Impl::createEditor(const QString& id, const Row& row)
             if (index.isValid() && index.row() < options.size())
                 commit(container, id, options[index.row()].value);
         });
-    } else if (!descriptor.unitCategory.isEmpty() && unitNumberLimits(type).second > 0.0 &&
-               !FluentUnitTable::category(descriptor.unitCategory).name.isEmpty()) {
+    } else if (!units.name.isEmpty() && needsExactIntegerEditor(type)) {
+        addText(editor, layout, id, false);
+        auto* unit = new QLabel(units.baseUnit, container);
+        unit->setTextFormat(Qt::PlainText);
+        layout->addWidget(unit);
+    } else if (!units.name.isEmpty() && unitNumberLimits(type).second > 0.0) {
         addUnitSpin(editor, layout, id, descriptor);
     } else if (type == QMetaType::Bool) {
         auto* check = new FluentCheckBox(container);
@@ -1027,8 +1056,19 @@ bool FluentPropertyGrid::Impl::apply(QString id, const Change& change, bool user
         auto next = change(value, i);
         const auto* meta = targets.isEmpty() ? nullptr : targets[i]->metaObject();
         const bool variant = meta && meta->property(meta->indexOfProperty(name.constData())).userType() == QMetaType::QVariant;
-        if (!variant && next.userType() != value.userType() && !next.convert(value.userType()))
-            return false;
+        const auto type = value.userType();
+        if (!variant && next.userType() != type) {
+            const auto limits = unitNumberLimits(type);
+            if (limits.second > 0.0 && type != QMetaType::Double && type != QMetaType::Float &&
+                !needsExactIntegerEditor(type)) {
+                bool numeric = false;
+                const auto rounded = std::round(next.toDouble(&numeric));
+                if (numeric && !(rounded >= limits.first && rounded <= limits.second))
+                    return false;
+            }
+            if (!next.convert(type))
+                return false;
+        }
         if (!withinNumericLimits(row->descriptor, value, next, part))
             return false;
         updated.append(next);

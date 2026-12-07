@@ -1,6 +1,7 @@
 #include <vizkit/fluent/Fluent.h>
 #include "OffscreenPlatform.h"
 
+#include <QAccessible>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QLineEdit>
@@ -19,6 +20,10 @@ private slots:
     void constraints();
     void keyboard();
     void drag();
+    void dragToEndpoints();
+    void reentrantNotifications();
+    void accessibleHandles();
+    void coincidentLabels();
     void themeAndPerformance();
 };
 
@@ -116,6 +121,89 @@ void RangeSliderTests::drag()
     dragBy(&slider, QPoint(212, y), 80);
     QCOMPARE(slider.lowerValue(), 50);
     QCOMPARE(slider.upperValue(), 70);
+}
+
+void RangeSliderTests::dragToEndpoints()
+{
+    FluentRangeSlider slider;
+    slider.setSingleStep(30);
+    slider.resize(424, slider.sizeHint().height());
+    slider.show();
+    const int y = slider.height() / 2;
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+        slider.setLayoutDirection(direction);
+        const auto x = [direction](int ltr) { return direction == Qt::LeftToRight ? ltr : 424 - ltr; };
+        slider.setValues(0, 30);
+        dragBy(&slider, QPoint(x(131), y), x(414) - x(131));
+        QCOMPARE(slider.upperValue(), 100);
+        slider.setValues(70, 100);
+        dragBy(&slider, QPoint(x(293), y), x(10) - x(293));
+        QCOMPARE(slider.lowerValue(), 0);
+    }
+}
+
+void RangeSliderTests::reentrantNotifications()
+{
+    FluentRangeSlider slider;
+    QSignalSpy ranges(&slider, &FluentRangeSlider::rangeChanged);
+    QSignalSpy uppers(&slider, &FluentRangeSlider::upperValueChanged);
+    connect(&slider, &FluentRangeSlider::lowerValueChanged, &slider, [&slider](int lower) {
+        if (lower == 10)
+            slider.setLowerValue(20);
+    });
+    slider.setValues(10, 80);
+    QCOMPARE(uppers.size(), 1);
+    QCOMPARE(uppers.takeFirst(), QVariantList({80}));
+    QCOMPARE(ranges.size(), 1);
+    QCOMPARE(ranges.takeFirst(), QVariantList({20, 80}));
+
+    auto* doomed = new FluentRangeSlider;
+    doomed->setValues(50, 70);
+    doomed->resize(424, doomed->sizeHint().height());
+    QPointer<FluentRangeSlider> guard(doomed);
+    QSignalSpy deletedRanges(doomed, &FluentRangeSlider::rangeChanged);
+    connect(doomed, &FluentRangeSlider::lowerValueChanged, this, [doomed] { delete doomed; });
+    QTest::mousePress(doomed, Qt::LeftButton, Qt::NoModifier, QPoint(0, doomed->height() / 2));
+    QVERIFY(guard.isNull());
+    QVERIFY(deletedRanges.isEmpty());
+}
+
+void RangeSliderTests::accessibleHandles()
+{
+    FluentRangeSlider slider;
+    slider.setRange(0, 100);
+    slider.setMinimumGap(10);
+    slider.setValues(20, 70);
+    slider.setSingleStep(5);
+    for (auto* handle : slider.findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+        auto* accessible = QAccessible::queryAccessibleInterface(handle);
+        QVERIFY(accessible);
+        QCOMPARE(accessible->role(), QAccessible::Slider);
+        auto* value = accessible->valueInterface();
+        QVERIFY(value);
+        const bool upper = handle->accessibleName() == QStringLiteral("Upper value");
+        QCOMPARE(value->currentValue().toInt(), upper ? 70 : 20);
+        QCOMPARE(value->minimumValue().toInt(), upper ? slider.lowerValue() + 10 : 0);
+        QCOMPARE(value->maximumValue().toInt(), upper ? 100 : slider.upperValue() - 10);
+        QCOMPARE(value->minimumStepSize().toInt(), 5);
+        value->setCurrentValue(upper ? 0 : 100);
+        QCOMPARE(value->currentValue().toInt(), upper ? slider.lowerValue() + 10 : slider.upperValue() - 10);
+    }
+}
+
+void RangeSliderTests::coincidentLabels()
+{
+    FluentRangeSlider slider;
+    slider.setValues(0, 0);
+    slider.setValueLabelsVisible(true);
+    QVector<int> formatted;
+    slider.setLabelFormatter([&formatted](int value) {
+        formatted.append(value);
+        return QStringLiteral("%1 items").arg(value);
+    });
+    slider.resize(slider.minimumSizeHint());
+    QVERIFY(!slider.grab().isNull());
+    QCOMPARE(formatted, QVector<int>({0}));
 }
 
 void RangeSliderTests::themeAndPerformance()

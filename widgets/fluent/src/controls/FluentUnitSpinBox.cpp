@@ -4,6 +4,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QSignalBlocker>
 #include <QWheelEvent>
 #include <cmath>
 
@@ -56,8 +57,10 @@ void FluentUnitSpinBox::setUnitCategory(const QString& name)
     if (category.name.isEmpty())
         return;
     category_ = category;
+    const QPointer<FluentUnitSpinBox> guard(this);
     setDisplayUnit(category_.baseUnit);
-    emit unitCategoryChanged(category_.name);
+    if (guard && category_.name == name)
+        emit unitCategoryChanged(name);
 }
 
 void FluentUnitSpinBox::setDisplayUnit(const QString& name)
@@ -65,14 +68,16 @@ void FluentUnitSpinBox::setDisplayUnit(const QString& name)
     const auto* unit = category_.findUnit(name);
     if (!unit)
         return;
-    const bool changed = unit_ != unit->symbol;
-    unit_ = unit->symbol;
-    if (unitLabel_)
-        unitLabel_->setText(unit_);
+    const auto symbol = unit->symbol;
+    const bool changed = unit_ != symbol;
+    unit_ = symbol;
+    const QPointer<FluentUnitSpinBox> guard(this);
     setValidation(FluentValidation::None);
+    if (!guard || unit_ != symbol)
+        return;
     updateDisplay();
-    if (changed)
-        emit displayUnitChanged(unit_);
+    if (guard && changed && unit_ == symbol)
+        emit displayUnitChanged(symbol);
 }
 
 void FluentUnitSpinBox::setValue(double value)
@@ -86,19 +91,43 @@ void FluentUnitSpinBox::applyValue(double value, FluentValidation validation)
     const auto clamped = qBound(minimum_, value, maximum_);
     const bool changed = clamped != value_;
     value_ = clamped;
+    const QPointer<FluentUnitSpinBox> guard(this);
     updateDisplay();
+    if (!guard || value_ != clamped)
+        return;
     setValidation(validation);
-    if (changed)
-        emit valueChanged(value_);
+    if (guard && changed && value_ == clamped)
+        emit valueChanged(clamped);
 }
 
 void FluentUnitSpinBox::updateDisplay()
 {
     double shown = value_;
-    category_.fromBase(value_, unit_, &shown);
+    displayedUnit_ = category_.fromBase(value_, unit_, &shown) ? unit_ : category_.baseUnit;
+    if (unitLabel_)
+        unitLabel_->setText(displayedUnit_);
     displayedText_ = QString::number(shown, 'f', decimals_);
-    setText(displayedText_);
-    setModified(false);
+    const auto oldText = text();
+    const auto oldCursor = cursorPosition();
+    const auto oldSelection = selectionStart();
+    {
+        // Complete QLineEdit's update before notifying slots that can delete it.
+        const QSignalBlocker blocker(this);
+        setText(displayedText_);
+        setModified(false);
+    }
+    const auto newText = text();
+    const auto newCursor = cursorPosition();
+    const bool selectionWasCleared = oldSelection != selectionStart();
+    const QPointer<FluentUnitSpinBox> guard(this);
+    if (oldText != newText)
+        emit textChanged(newText);
+    if (!guard || text() != newText || cursorPosition() != newCursor)
+        return;
+    if (selectionWasCleared)
+        emit selectionChanged();
+    if (guard && text() == newText && cursorPosition() == newCursor && oldCursor != newCursor)
+        emit cursorPositionChanged(oldCursor, newCursor);
 }
 
 void FluentUnitSpinBox::finishInput(double step)
@@ -107,7 +136,7 @@ void FluentUnitSpinBox::finishInput(double step)
         return;
     double base = value_;
     if (isModified() || (!text().isEmpty() && text() != displayedText_)) {
-        if (!category_.parse(text(), unit_, &base)) {
+        if (!category_.parse(text(), displayedUnit_, &base)) {
             applyValue(value_, FluentValidation::Error);
             return;
         }
@@ -130,9 +159,11 @@ void FluentUnitSpinBox::keyPressEvent(QKeyEvent* event)
 {
     if (!isReadOnly() && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
         const auto step = stepFor(event->modifiers());
-        finishInput(event->key() == Qt::Key_Up ? step : -step);
         event->accept();
-        emit editingFinished();
+        const QPointer<FluentUnitSpinBox> guard(this);
+        finishInput(event->key() == Qt::Key_Up ? step : -step);
+        if (guard)
+            emit editingFinished();
         return;
     }
     FluentTextInput::keyPressEvent(event);
@@ -150,8 +181,10 @@ void FluentUnitSpinBox::wheelEvent(QWheelEvent* event)
     wheelDelta_ %= wheelNotch;
     event->accept();
     if (steps) {
+        const QPointer<FluentUnitSpinBox> guard(this);
         finishInput(steps * stepFor(event->modifiers()));
-        emit editingFinished();
+        if (guard)
+            emit editingFinished();
     }
 }
 
@@ -162,7 +195,10 @@ bool FluentUnitSpinBox::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::MouseButtonPress) {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
+            const QPointer<FluentUnitSpinBox> guard(this);
             setFocus(Qt::MouseFocusReason);
+            if (!guard)
+                return true;
             scrubX_ = mouse->globalX();
             scrubRemainder_ = 0;
             scrubbing_ = true;

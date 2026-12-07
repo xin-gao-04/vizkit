@@ -724,7 +724,10 @@ bool GalleryWindow::captureAll(const QString& outputDirectory)
         ok = ok && passed;
     };
     search_->setText(QStringLiteral("  spinbox "));
-    check(visibleCards_ == 2, "Search matches component names");
+    check(visibleCards_ == 3, "Search matches component names");
+    search_->setText(QStringLiteral("FluentUnitSpinBox"));
+    check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "unit-inputs") == 0,
+          "Search matches the unit input class name");
     search_->setText(QStringLiteral("调整列宽"));
     check(visibleCards_ == 1 && firstResult_ && qstrcmp(firstResult_->id, "data-grid") == 0,
           "Search matches Chinese page descriptions");

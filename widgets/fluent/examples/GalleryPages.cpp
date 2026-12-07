@@ -663,7 +663,7 @@ const QVector<GalleryPage>& pages()
             [](QVBoxLayout* page) { spinBoxes<FluentSpinBox>(page, 1); }},
         {"numberbox", "Basic Input", "DoubleSpinBox / NumberBox", "按步长调整小数。", Id::ChevronUp,
             [](QVBoxLayout* page) { spinBoxes<FluentDoubleSpinBox>(page, 0.25); }},
-        {"unit-inputs", "Basic Input", "单位输入与范围滑块", "输入带单位的数值，或移动两个手柄来选择范围。", Id::Settings, unitInputs, "unit inputs FluentRangeSlider"},
+        {"unit-inputs", "Basic Input", "单位输入与范围滑块", "输入带单位的数值，或移动两个手柄来选择范围。", Id::Settings, unitInputs, "unit inputs FluentUnitSpinBox FluentRangeSlider"},
         {"checkbox", "Selection", "CheckBox", "选择一个或多个选项。", Id::Check, checkBoxes},
         {"radio-button", "Selection", "RadioButton", "从一组中选择一项。", Id::Success, radioButtons},
         {"switch", "Selection", "Switch", "开启或关闭一项设置。", Id::Settings, switches},
