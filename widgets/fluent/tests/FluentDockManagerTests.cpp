@@ -3,16 +3,21 @@
 #include <vizkit/fluent/FluentTheme.h>
 #include "OffscreenPlatform.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QDockWidget>
 #include <QElapsedTimer>
+#include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPointer>
+#include <QScreen>
 #include <QSignalSpy>
 #include <QTabBar>
 #include <QTest>
+#include <QtMath>
 #include <algorithm>
 
 using namespace vizkit::fluent;
@@ -38,6 +43,12 @@ void drag(QWidget* title, const QPoint& destination, QEvent::Type type)
     const auto buttons = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
     QMouseEvent event(type, title->mapFromGlobal(destination), destination, button, buttons, Qt::NoModifier);
     QApplication::sendEvent(title, &event);
+}
+
+QColor pixelAt(const QImage& image, const QPoint& position)
+{
+    const auto scale = image.devicePixelRatio();
+    return image.pixelColor(qFloor(position.x() * scale), qFloor(position.y() * scale));
 }
 
 int measureLayout()
@@ -81,10 +92,18 @@ class FluentDockManagerTests final : public QObject
 private slots:
     void areasAndTabGroups();
     void visibilityAndFloating();
+    void nativeViewAction();
+    void deletionFromVisibilitySignal();
     void layoutRoundTrip();
     void jsonWithMissingPanels();
+    void floatingGeometryOnScreen();
+    void closedCenterOrder();
+    void mixedCenterTabs();
     void deletedContent();
+    void deletedDock();
+    void reuseRemovedDockId();
     void dropTargetsAndDragging();
+    void dropAtCurrentEdgeBreaksGroup();
     void themedGrab();
 };
 
@@ -162,6 +181,59 @@ void FluentDockManagerTests::visibilityAndFloating()
     QCOMPARE(host.centerPanelIds(), QStringList{centerId});
 }
 
+void FluentDockManagerTests::nativeViewAction()
+{
+    FluentDockManager host;
+    const auto side = QStringLiteral("Explorer");
+    const auto center = QStringLiteral("Camera");
+    auto* dock = add(host, side, Area::Left);
+    auto* tab = add(host, center, Area::Center);
+    auto* other = add(host, QStringLiteral("Light"), Area::Center);
+    showHost(host);
+    auto* tabs = qobject_cast<FluentTabView*>(host.centralWidget());
+    tabs->setCurrentWidget(other);
+    QVERIFY(tab->isHidden());
+    QVERIFY(tab->toggleViewAction()->isChecked());
+    QSignalSpy reopened(&host, &FluentDockManager::panelReopened);
+    for (auto* pane : {dock, tab}) {
+        const auto id = pane == dock ? side : center;
+        auto* action = pane->toggleViewAction();
+        QVERIFY(host.closePanel(id));
+        QVERIFY(!action->isChecked());
+        action->trigger();
+        QVERIFY(action->isChecked());
+        QVERIFY(pane->isVisible());
+        QVERIFY(!host.closedPanelIds().contains(id));
+        action->trigger();
+        QVERIFY(host.closedPanelIds().contains(id));
+        QVERIFY(!pane->isVisible());
+    }
+    QCOMPARE(reopened.count(), 2);
+}
+
+void FluentDockManagerTests::deletionFromVisibilitySignal()
+{
+    const auto id = QStringLiteral("Camera");
+    QPointer<FluentDockManager> host = new FluentDockManager;
+    auto* dock = add(*host, id, Area::Center);
+    connect(host, &FluentDockManager::panelClosed, this, [&host] { delete host.data(); });
+    QVERIFY(dock->close());
+    QVERIFY(!host);
+
+    FluentDockManager source;
+    const auto second = QStringLiteral("Light");
+    add(source, id, Area::Center);
+    add(source, second, Area::Bottom);
+    QVERIFY(source.closePanel(id));
+    QVERIFY(source.closePanel(second));
+    host = new FluentDockManager;
+    add(*host, id, Area::Center);
+    add(*host, second, Area::Bottom);
+    connect(host, &FluentDockManager::panelClosed, this, [&host] { delete host.data(); });
+    QVERIFY(host->restoreFromJson(source.layoutToJson()));
+    QVERIFY(!host);
+}
+
 void FluentDockManagerTests::layoutRoundTrip()
 {
     FluentDockManager host;
@@ -237,6 +309,76 @@ void FluentDockManagerTests::jsonWithMissingPanels()
     QCOMPARE(target.centerPanelIds(), QStringList{light});
 }
 
+void FluentDockManagerTests::floatingGeometryOnScreen()
+{
+    FluentDockManager host;
+    const auto id = QStringLiteral("Preview");
+    auto* dock = add(host, id, Area::Right);
+    showHost(host);
+    QVERIFY(host.floatPanel(id, true));
+    auto layout = host.layoutToJson();
+    auto panels = layout.value(QStringLiteral("panels")).toArray();
+    auto entry = panels.at(0).toObject();
+    entry.insert(QStringLiteral("geometry"), QJsonArray{100000, 100000, 240, 140});
+    panels[0] = entry;
+    layout.insert(QStringLiteral("panels"), panels);
+    QVERIFY(host.restoreFromJson(layout));
+    QVERIFY(dock->isFloating());
+    const auto workArea = QGuiApplication::primaryScreen()->availableGeometry();
+    const auto* title = dock->titleBarWidget();
+    QVERIFY(workArea.contains(title->mapToGlobal(title->rect().center())));
+    QCOMPARE(dock->size(), QSize(240, 140));
+}
+
+void FluentDockManagerTests::closedCenterOrder()
+{
+    const auto a = QStringLiteral("A");
+    const auto b = QStringLiteral("B");
+    const auto c = QStringLiteral("C");
+    FluentDockManager host;
+    add(host, a, Area::Center);
+    add(host, b, Area::Center);
+    add(host, c, Area::Center);
+    QVERIFY(host.closePanel(b));
+    auto* tabs = qobject_cast<FluentTabView*>(host.centralWidget());
+    tabs->tabBar()->moveTab(1, 0);
+    const auto saved = host.saveLayout();
+    QCOMPARE(host.centerPanelIds(), (QStringList{c, a}));
+    QVERIFY(host.reopenPanel(b));
+    QCOMPARE(host.centerPanelIds(), (QStringList{c, b, a}));
+
+    FluentDockManager target;
+    add(target, a, Area::Center);
+    add(target, b, Area::Center);
+    add(target, c, Area::Center);
+    QVERIFY(target.restoreLayout(saved));
+    QCOMPARE(target.closedPanelIds(), QStringList{b});
+    QVERIFY(target.reopenPanel(b));
+    QCOMPARE(target.centerPanelIds(), (QStringList{c, b, a}));
+    QVERIFY(target.tabify(a, b));
+    QCOMPARE(target.centerPanelIds(), (QStringList{c, a, b}));
+}
+
+void FluentDockManagerTests::mixedCenterTabs()
+{
+    FluentDockManager host;
+    const auto id = QStringLiteral("Camera");
+    auto* dock = add(host, id, Area::Center);
+    auto* tabs = qobject_cast<FluentTabView*>(host.centralWidget());
+    auto* page = new QLabel(QStringLiteral("Notes"));
+    tabs->insertTab(0, page, page->text());
+    tabs->setCurrentWidget(page);
+    QCOMPARE(host.centerPanelIds(), QStringList{id});
+    auto layout = host.layoutToJson();
+    QVERIFY(layout.value(QStringLiteral("activeCenterTab")).toString().isEmpty());
+    layout.remove(QStringLiteral("centerTabOrder"));
+    QVERIFY(host.restoreFromJson(layout));
+    QCOMPARE(tabs->currentWidget(), page);
+    QCOMPARE(tabs->count(), 2);
+    tabs->setCurrentWidget(dock);
+    QCOMPARE(host.layoutToJson().value(QStringLiteral("activeCenterTab")).toString(), id);
+}
+
 void FluentDockManagerTests::deletedContent()
 {
     FluentDockManager host;
@@ -251,6 +393,48 @@ void FluentDockManagerTests::deletedContent()
     QVERIFY(dock.isNull());
     QVERIFY(host.panelIds().isEmpty());
     QVERIFY(host.centerPanelIds().isEmpty());
+}
+
+void FluentDockManagerTests::deletedDock()
+{
+    FluentDockManager host;
+    const auto side = QStringLiteral("Explorer");
+    const auto center = QStringLiteral("Camera");
+    auto* dock = add(host, side, Area::Left);
+    auto* tab = add(host, center, Area::Center);
+    showHost(host);
+    drag(tab->titleBarWidget(), tab->titleBarWidget()->mapToGlobal(QPoint()), QEvent::MouseButtonPress);
+    delete tab;
+    QCOMPARE(host.centerPanelIds(), QStringList());
+    QVERIFY(!host.panel(center));
+    QPointer<QDockWidget> closing(dock);
+    dock->setAttribute(Qt::WA_DeleteOnClose);
+    QVERIFY(dock->close());
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(!closing);
+    QVERIFY(host.panelIds().isEmpty());
+    QVERIFY(host.closedPanelIds().isEmpty());
+    QVERIFY(host.layoutToJson().value(QStringLiteral("panels")).toArray().isEmpty());
+    QVERIFY(add(host, side, Area::Left));
+}
+
+void FluentDockManagerTests::reuseRemovedDockId()
+{
+    FluentDockManager host;
+    const auto first = QStringLiteral("Explorer");
+    const auto second = QStringLiteral("Layer");
+    auto* anchor = add(host, first, Area::Left);
+    QPointer<QDockWidget> old = add(host, second, Area::Left);
+    QVERIFY(host.tabify(first, second));
+    const auto saved = host.saveLayout();
+    QVERIFY(host.removePanel(second));
+    QVERIFY(old);
+    auto* replacement = add(host, second, Area::Right);
+    QVERIFY(host.restoreLayout(saved));
+    QCOMPARE(host.tabifiedDockWidgets(anchor), QList<QDockWidget*>{replacement});
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(!old);
+    QCOMPARE(host.panel(second), replacement);
 }
 
 void FluentDockManagerTests::dropTargetsAndDragging()
@@ -283,26 +467,66 @@ void FluentDockManagerTests::dropTargetsAndDragging()
     QCOMPARE(host.dockWidgetArea(dock), Qt::RightDockWidgetArea);
 }
 
+void FluentDockManagerTests::dropAtCurrentEdgeBreaksGroup()
+{
+    FluentDockManager host;
+    const auto first = QStringLiteral("Explorer");
+    const auto second = QStringLiteral("Layers");
+    const auto third = QStringLiteral("Output");
+    auto* anchor = add(host, first, Area::Left);
+    auto* peer = add(host, second, Area::Left);
+    auto* dragged = add(host, third, Area::Left);
+    add(host, QStringLiteral("Camera"), Area::Center);
+    QVERIFY(host.tabify(first, second));
+    QVERIFY(host.tabify(first, third));
+    showHost(host);
+    QCOMPARE(host.tabifiedDockWidgets(anchor).size(), 2);
+    auto* title = dragged->titleBarWidget();
+    const auto edge = host.mapToGlobal(QPoint(0, host.rect().center().y()));
+    drag(title, title->mapToGlobal(QPoint()), QEvent::MouseButtonPress);
+    drag(title, edge, QEvent::MouseMove);
+    drag(title, edge, QEvent::MouseButtonRelease);
+    QCOMPARE(host.dockWidgetArea(dragged), Qt::LeftDockWidgetArea);
+    QVERIFY(host.tabifiedDockWidgets(dragged).isEmpty());
+    QCOMPARE(host.tabifiedDockWidgets(anchor), QList<QDockWidget*>{peer});
+}
+
 void FluentDockManagerTests::themedGrab()
 {
-    FluentTheme::instance().setMode(FluentTheme::Mode::Light);
+    auto& theme = FluentTheme::instance();
+    theme.setMode(FluentTheme::Mode::Light);
     FluentDockManager host;
     add(host, QStringLiteral("Explorer"), Area::Left);
-    add(host, QStringLiteral("Layer"), Area::Left);
+    auto* dock = add(host, QStringLiteral("Layer"), Area::Left);
     add(host, QStringLiteral("Camera"), Area::Center);
     QVERIFY(host.tabify(QStringLiteral("Explorer"), QStringLiteral("Layer")));
     showHost(host);
     const auto nativeBars = host.findChildren<QTabBar*>(QString(), Qt::FindDirectChildrenOnly);
     QVERIFY(!nativeBars.isEmpty());
-    QCOMPARE(nativeBars.first()->accessibleName(), QStringLiteral("Dock tabs"));
-    const auto light = host.grab().toImage();
-    FluentTheme::instance().setMode(FluentTheme::Mode::Dark);
-    QApplication::processEvents();
-    const auto dark = host.grab().toImage();
-    QVERIFY(!light.isNull());
-    QCOMPARE(light.size(), dark.size());
-    QVERIFY(light != dark);
-    FluentTheme::instance().setMode(FluentTheme::Mode::Light);
+    auto* bar = nativeBars.first();
+    QCOMPARE(bar->accessibleName(), QStringLiteral("Dock tabs"));
+    QVERIFY(bar->currentIndex() >= 0);
+    QVERIFY(dock->isVisible());
+    const auto checkTokens = [&] {
+        QApplication::processEvents();
+        const auto image = host.grab().toImage();
+        QVERIFY(!image.isNull());
+        const auto* title = dock->titleBarWidget();
+        const auto titlePixel = title->mapTo(&host, QPoint(2, title->height() / 2));
+        const auto selected = bar->tabRect(bar->currentIndex());
+        const auto tabPixel = bar->mapTo(&host, QPoint(selected.center().x(), selected.top() + 3));
+        const auto center = host.centralWidget()->geometry();
+        QVERIFY(dock->geometry().right() + 1 < center.left());
+        const QPoint splitterPixel((dock->geometry().right() + center.left()) / 2, center.center().y());
+        const auto& tokens = theme.tokens();
+        QCOMPARE(pixelAt(image, titlePixel), tokens.color(FluentColor::NeutralBackground3));
+        QCOMPARE(pixelAt(image, tabPixel), tokens.color(FluentColor::NeutralBackground1));
+        QCOMPARE(pixelAt(image, splitterPixel), tokens.color(FluentColor::NeutralStroke2));
+    };
+    checkTokens();
+    theme.setMode(FluentTheme::Mode::Dark);
+    checkTokens();
+    theme.setMode(FluentTheme::Mode::Light);
 }
 
 int main(int argc, char** argv)

@@ -5,6 +5,7 @@
 #include <vizkit/fluent/FluentTabView.h>
 #include <vizkit/fluent/FluentTheme.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QChildEvent>
 #include <QDockWidget>
@@ -12,8 +13,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMouseEvent>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QScopedValueRollback>
+#include <QScreen>
 #include <QSet>
 #include <QStyleOption>
 #include <QTabBar>
@@ -66,6 +69,22 @@ Area areaFor(const QString& name)
             return target.area;
     }
     return Area::None;
+}
+
+QRect availableFloatingGeometry(QPoint position, QSize size, const QWidget* host)
+{
+    auto* screen = QGuiApplication::screenAt(position);
+    if (!screen)
+        screen = QGuiApplication::screenAt(host->mapToGlobal(host->rect().center()));
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry() : QRect();
+    if (available.isValid()) {
+        size = size.boundedTo(available.size());
+        position.setX(qBound(available.left(), position.x(), available.right() - size.width() + 1));
+        position.setY(qBound(available.top(), position.y(), available.bottom() - size.height() + 1));
+    }
+    return QRect(position, size);
 }
 
 class DockStyle final : public QProxyStyle
@@ -168,6 +187,15 @@ public:
         connect(titleBar->floatButton(), &FluentButton::clicked, host, [this] {
             host->floatPanel(id, !isFloating());
         });
+        auto* viewAction = toggleViewAction();
+        // Route the native menu action through the managed visibility state.
+        disconnect(viewAction, SIGNAL(triggered(bool)), this, nullptr);
+        connect(viewAction, &QAction::triggered, host, [this](bool visible) {
+            host->setPanelVisible(id, visible);
+        });
+        connect(this, &QDockWidget::visibilityChanged, this, [this, viewAction] {
+            viewAction->setChecked(!closed);
+        });
         connect(this, &QDockWidget::topLevelChanged, titleBar, &DockTitleBar::refresh);
         connect(this, &QWidget::windowTitleChanged, host, [this](const QString& text) {
             setAccessibleName(text);
@@ -269,7 +297,19 @@ FluentDockManager::FluentDockManager(QWidget* parent) : QMainWindow(parent)
     setCentralWidget(center_);
     overlay_ = new Overlay(this);
     connect(center_, &QTabWidget::currentChanged, this, &FluentDockManager::notifyLayoutChanged);
-    connect(center_->tabBar(), &QTabBar::tabMoved, this, &FluentDockManager::notifyLayoutChanged);
+    connect(center_->tabBar(), &QTabBar::tabMoved, this, [this] {
+        if (updating_)
+            return;
+        const auto visible = centerPanelIds();
+        const auto visibleIds = visible.toSet();
+        auto next = visible.cbegin();
+        // Keep the slots occupied by closed or floating documents.
+        for (auto& id : centerOrder_) {
+            if (visibleIds.contains(id))
+                id = *next++;
+        }
+        notifyLayoutChanged();
+    });
     connect(this, &QMainWindow::tabifiedDockWidgetActivated, this, &FluentDockManager::notifyLayoutChanged);
     const auto applyTheme = [this] {
         setPalette(tokens().widgetPalette());
@@ -288,7 +328,10 @@ FluentDockManager::FluentDockManager(QWidget* parent) : QMainWindow(parent)
 
 FluentDockManager::~FluentDockManager()
 {
+    disconnect(center_, nullptr, this, nullptr);
+    disconnect(center_->tabBar(), nullptr, this, nullptr);
     for (auto* pane : panels_) {
+        disconnect(pane, &QObject::destroyed, this, nullptr);
         pane->titleBar->removeEventFilter(this);
         pane->removeEventFilter(this);
     }
@@ -302,33 +345,52 @@ QDockWidget* FluentDockManager::addPanel(const QString& id, const QString& title
     if (id.isEmpty() || panels_.contains(id) || !content || !targetFor(area))
         return nullptr;
     auto* pane = new Panel(this, id, title, content);
+    connect(pane, &QObject::destroyed, this, [this, id, pane] {
+        if (unregisterPanel(id, pane))
+            QTimer::singleShot(0, this, &FluentDockManager::notifyLayoutChanged);
+    });
     {
         QScopedValueRollback<bool> change(updating_, true);
         panels_.insert(id, pane);
         ids_.append(id);
         placePanel(pane, area);
     }
+    const QPointer<QDockWidget> alive(pane);
     notifyLayoutChanged();
-    return pane;
+    return alive.data();
 }
 
 QDockWidget* FluentDockManager::panel(const QString& id) const { return panels_.value(id); }
 
+bool FluentDockManager::unregisterPanel(const QString& id, Panel* pane)
+{
+    if (panels_.value(id) != pane)
+        return false;
+    panels_.remove(id);
+    ids_.removeOne(id);
+    centerOrder_.removeOne(id);
+    if (dragPanel_ == pane)
+        cancelDrag();
+    return true;
+}
+
 bool FluentDockManager::removePanel(const QString& id)
 {
-    auto* pane = panels_.take(id);
+    auto* pane = panels_.value(id);
     if (!pane)
         return false;
     {
         QScopedValueRollback<bool> change(updating_, true);
-        if (dragPanel_ == pane)
-            cancelDrag();
-        ids_.removeOne(id);
+        unregisterPanel(id, pane);
+        disconnect(pane, &QObject::destroyed, this, nullptr);
+        disconnect(pane->toggleViewAction(), nullptr, this, nullptr);
+        pane->toggleViewAction()->setEnabled(false);
         pane->titleBar->removeEventFilter(this);
         pane->removeEventFilter(this);
         pane->hide();
         removeCenterTab(pane);
         removeDockWidget(pane);
+        pane->setObjectName(QString());
         pane->deleteLater();
     }
     notifyLayoutChanged();
@@ -357,11 +419,14 @@ bool FluentDockManager::setPanelVisible(const QString& id, bool visible)
                 pane->raise();
         }
     }
+    const QPointer<FluentDockManager> alive(this);
+    const QString panelId = id;
     if (visible)
-        emit panelReopened(id);
+        emit panelReopened(panelId);
     else
-        emit panelClosed(id);
-    notifyLayoutChanged();
+        emit panelClosed(panelId);
+    if (alive)
+        notifyLayoutChanged();
     return true;
 }
 
@@ -372,11 +437,20 @@ void FluentDockManager::updatePanelVisibility(Panel* pane)
             removeCenterTab(pane);
             pane->hide();
         } else if (center_->indexOf(pane) < 0) {
-            center_->addTab(pane, pane->windowTitle());
+            int index = center_->count();
+            for (int i = centerOrder_.indexOf(pane->id) + 1; i < centerOrder_.size(); ++i) {
+                const int next = center_->indexOf(panels_.value(centerOrder_.at(i)));
+                if (next >= 0) {
+                    index = next;
+                    break;
+                }
+            }
+            center_->insertTab(index, pane, pane->windowTitle());
         }
-        return;
+    } else {
+        pane->setVisible(!pane->closed && (!pane->isFloating() || isVisible()));
     }
-    pane->setVisible(!pane->closed && (!pane->isFloating() || isVisible()));
+    pane->toggleViewAction()->setChecked(!pane->closed);
 }
 
 void FluentDockManager::removeCenterTab(Panel* pane)
@@ -386,9 +460,11 @@ void FluentDockManager::removeCenterTab(Panel* pane)
         center_->removeTab(index);
 }
 
-void FluentDockManager::placePanel(Panel* pane, Area area)
+void FluentDockManager::placePanel(Panel* pane, Area area, bool detachTab)
 {
     if (area == Area::Center) {
+        if (pane->area != Area::Center)
+            centerOrder_.append(pane->id);
         if (dockWidgetArea(pane) != Qt::NoDockWidgetArea || pane->isFloating()) {
             pane->setFloating(false);
             removeDockWidget(pane);
@@ -397,8 +473,12 @@ void FluentDockManager::placePanel(Panel* pane, Area area)
             pane->setParent(center_);
     } else {
         const auto native = targetFor(area)->nativeArea;
+        if (pane->area == Area::Center)
+            centerOrder_.removeOne(pane->id);
         removeCenterTab(pane);
         pane->setFloating(false);
+        if (detachTab && !tabifiedDockWidgets(pane).isEmpty())
+            removeDockWidget(pane);
         if (dockWidgetArea(pane) != native)
             addDockWidget(native, pane);
     }
@@ -413,7 +493,7 @@ bool FluentDockManager::movePanel(const QString& id, Area area)
         return false;
     {
         QScopedValueRollback<bool> change(updating_, true);
-        placePanel(pane, area);
+        placePanel(pane, area, true);
         if (!pane->closed && area == Area::Center)
             center_->setCurrentWidget(pane);
     }
@@ -433,10 +513,9 @@ bool FluentDockManager::tabify(const QString& idA, const QString& idB)
         placePanel(first, area);
         placePanel(second, area);
         if (area == Area::Center) {
-            const int firstIndex = center_->indexOf(first);
-            const int secondIndex = center_->indexOf(second);
-            if (firstIndex >= 0 && secondIndex >= 0)
-                center_->tabBar()->moveTab(secondIndex, firstIndex + (secondIndex > firstIndex ? 1 : 0));
+            centerOrder_.removeOne(second->id);
+            centerOrder_.insert(centerOrder_.indexOf(first->id) + 1, second->id);
+            reorderCenterTabs();
             if (!second->closed)
                 center_->setCurrentWidget(second);
         } else {
@@ -503,9 +582,31 @@ QStringList FluentDockManager::closedPanelIds() const
 QStringList FluentDockManager::centerPanelIds() const
 {
     QStringList result;
-    for (int index = 0; index < center_->count(); ++index)
-        result.append(static_cast<const Panel*>(center_->widget(index))->id);
+    for (int index = 0; index < center_->count(); ++index) {
+        const auto id = centerPanelId(center_->widget(index));
+        if (!id.isEmpty())
+            result.append(id);
+    }
     return result;
+}
+
+QString FluentDockManager::centerPanelId(const QWidget* page) const
+{
+    const auto* pane = dynamic_cast<const Panel*>(page);
+    return pane && pane->area == Area::Center && panels_.value(pane->id) == pane ? pane->id : QString();
+}
+
+void FluentDockManager::reorderCenterTabs()
+{
+    int nextIndex = 0;
+    for (const auto& id : centerOrder_) {
+        const int index = center_->indexOf(panels_.value(id));
+        if (index >= nextIndex) {
+            if (index != nextIndex)
+                center_->tabBar()->moveTab(index, nextIndex);
+            ++nextIndex;
+        }
+    }
 }
 
 Area FluentDockManager::dropAreaAt(const QPoint& position) const
@@ -629,8 +730,11 @@ bool FluentDockManager::eventFilter(QObject* object, QEvent* event)
             else if (drop && area != Area::None)
                 movePanel(pane->id, area);
             else if (drop) {
+                const QPointer<QDockWidget> alive(pane);
+                const auto position = global - dragOffset_;
                 floatPanel(pane->id, true);
-                pane->move(global - dragOffset_);
+                if (alive)
+                    alive->move(position);
             }
             return true;
         }
@@ -701,12 +805,12 @@ QJsonObject FluentDockManager::layoutToJson() const
         }
         records.append(entry);
     }
-    const auto* active = static_cast<const Panel*>(center_->currentWidget());
     return {{QStringLiteral("version"), layoutVersion},
             {QStringLiteral("dockState"), QString::fromLatin1(saveState(layoutVersion).toBase64())},
             {QStringLiteral("panels"), records},
             {QStringLiteral("centerTabs"), QJsonArray::fromStringList(centerPanelIds())},
-            {QStringLiteral("activeCenterTab"), active ? active->id : QString()}};
+            {QStringLiteral("centerTabOrder"), QJsonArray::fromStringList(centerOrder_)},
+            {QStringLiteral("activeCenterTab"), centerPanelId(center_->currentWidget())}};
 }
 
 bool FluentDockManager::restoreFromJson(const QJsonObject& layout)
@@ -728,7 +832,7 @@ bool FluentDockManager::restoreFromJson(const QJsonObject& layout)
     }
 
     const auto previous = layoutToJson();
-    const auto wasClosed = closedPanelIds();
+    const auto wasClosed = closedPanelIds().toSet();
     {
         QScopedValueRollback<bool> change(updating_, true);
         cancelDrag();
@@ -737,13 +841,20 @@ bool FluentDockManager::restoreFromJson(const QJsonObject& layout)
             return false;
         }
     }
-    const auto nowClosed = closedPanelIds();
+    const auto nowClosed = closedPanelIds().toSet();
     const auto ids = panelIds();
+    const QPointer<FluentDockManager> alive(this);
     for (const auto& id : ids) {
-        if (nowClosed.contains(id) && !wasClosed.contains(id))
+        const auto* pane = panels_.value(id);
+        const bool closed = nowClosed.contains(id);
+        if (!pane || pane->closed != closed || closed == wasClosed.contains(id))
+            continue;
+        if (closed)
             emit panelClosed(id);
-        else if (wasClosed.contains(id) && !nowClosed.contains(id))
+        else
             emit panelReopened(id);
+        if (!alive)
+            return true;
     }
     notifyLayoutChanged();
     return true;
@@ -775,20 +886,29 @@ bool FluentDockManager::applyLayout(const QJsonObject& layout)
         updatePanelFloating(pane, floating);
         if (floating) {
             const auto bounds = entry.value(QStringLiteral("geometry")).toArray();
-            if (bounds.size() == 4 && bounds.at(2).toInt() > 0 && bounds.at(3).toInt() > 0)
-                pane->setGeometry(bounds.at(0).toInt(), bounds.at(1).toInt(), bounds.at(2).toInt(), bounds.at(3).toInt());
+            if (bounds.size() == 4) {
+                const QSize size(bounds.at(2).toInt(), bounds.at(3).toInt());
+                if (!size.isEmpty()) {
+                    const QPoint position(bounds.at(0).toInt(), bounds.at(1).toInt());
+                    pane->setGeometry(availableFloatingGeometry(position, size, this));
+                }
+            }
         } else if (pane->area != Area::Center && dockWidgetArea(pane) != targetFor(pane->area)->nativeArea) {
             placePanel(pane, pane->area);
         }
         updatePanelVisibility(pane);
     }
 
-    int nextIndex = 0;
-    for (const auto& id : layout.value(QStringLiteral("centerTabs")).toArray()) {
-        const int index = center_->indexOf(panels_.value(id.toString()));
-        if (index >= nextIndex)
-            center_->tabBar()->moveTab(index, nextIndex++);
+    const auto savedOrder = layout.value(QStringLiteral("centerTabOrder"));
+    auto remaining = centerOrder_;
+    centerOrder_.clear();
+    for (const auto& item : (savedOrder.isArray() ? savedOrder : layout.value(QStringLiteral("centerTabs"))).toArray()) {
+        const auto id = item.toString();
+        if (remaining.removeOne(id))
+            centerOrder_.append(id);
     }
+    centerOrder_.append(remaining);
+    reorderCenterTabs();
     auto* active = panels_.value(layout.value(QStringLiteral("activeCenterTab")).toString());
     if (center_->indexOf(active) >= 0)
         center_->setCurrentWidget(active);

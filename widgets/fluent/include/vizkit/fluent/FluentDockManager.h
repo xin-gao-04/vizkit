@@ -25,12 +25,14 @@ public:
     ~FluentDockManager() override;
 
     // Takes ownership of content on success. IDs must be unique and stable across sessions.
+    // Returned docks are owned by the host. Deleting a dock unregisters its ID.
     QDockWidget* addPanel(const QString& id, const QString& title, QWidget* content, Area area);
     QDockWidget* panel(const QString& id) const;
     bool removePanel(const QString& id);
     bool closePanel(const QString& id);
     bool reopenPanel(const QString& id);
     bool setPanelVisible(const QString& id, bool visible);
+    // Moving a side panel to an edge also removes it from any tab group.
     bool movePanel(const QString& id, Area area);
     bool tabify(const QString& idA, const QString& idB);
     bool floatPanel(const QString& id, bool floating);
@@ -62,10 +64,13 @@ private:
     class Panel;
     class Overlay;
 
-    void placePanel(Panel* panel, Area area);
+    void placePanel(Panel* panel, Area area, bool detachTab = false);
     void updatePanelFloating(Panel* panel, bool floating);
     void updatePanelVisibility(Panel* panel);
     void removeCenterTab(Panel* panel);
+    QString centerPanelId(const QWidget* page) const;
+    void reorderCenterTabs();
+    bool unregisterPanel(const QString& id, Panel* panel);
     void notifyLayoutChanged();
     Panel* tabTargetAt(const QPoint& position, Panel* dragged) const;
     void cancelDrag();
@@ -75,6 +80,7 @@ private:
     Overlay* overlay_ = nullptr;
     QHash<QString, Panel*> panels_;
     QStringList ids_;
+    QStringList centerOrder_;
     Panel* dragPanel_ = nullptr;
     QPoint pressPosition_;
     QPoint dragOffset_;
