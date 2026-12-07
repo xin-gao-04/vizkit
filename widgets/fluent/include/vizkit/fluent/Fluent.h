@@ -16,6 +16,7 @@
 #include <vizkit/fluent/FluentRadioButton.h>
 #include <vizkit/fluent/FluentSwitch.h>
 #include <vizkit/fluent/FluentSlider.h>
+#include <vizkit/fluent/FluentRangeSlider.h>
 #include <vizkit/fluent/FluentTimeline.h>
 #include <vizkit/fluent/FluentPlaybackClock.h>
 #include <vizkit/fluent/FluentTextInput.h>
@@ -24,6 +25,8 @@
 #include <vizkit/fluent/FluentTextArea.h>
 #include <vizkit/fluent/FluentSpinBox.h>
 #include <vizkit/fluent/FluentDoubleSpinBox.h>
+#include <vizkit/fluent/FluentUnitSpinBox.h>
+#include <vizkit/fluent/FluentUnitTable.h>
 #include <vizkit/fluent/FluentNumberBox.h>
 #include <vizkit/fluent/FluentProgressBar.h>
 #include <vizkit/fluent/FluentProgressRing.h>

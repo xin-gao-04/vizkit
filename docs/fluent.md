@@ -18,8 +18,8 @@ The library draws its own surfaces and icons. The Gallery uses fictional example
 | Area | Public controls |
 | --- | --- |
 | Actions | `FluentButton`, `FluentToggleButton`, `FluentSplitButton`, `FluentHyperlink` |
-| Selection | `FluentCheckBox`, `FluentRadioButton`, `FluentSwitch`, `FluentSlider`, `FluentTag`, `FluentComboBox`, `FluentAutoComplete`, `FluentDatePicker`, `FluentTimePicker`, `FluentCalendar` |
-| Text and numbers | `FluentTextInput`, `FluentPasswordBox`, `FluentSearchBox`, `FluentTextArea`, `FluentSpinBox`, `FluentDoubleSpinBox` |
+| Selection | `FluentCheckBox`, `FluentRadioButton`, `FluentSwitch`, `FluentSlider`, `FluentRangeSlider`, `FluentTag`, `FluentComboBox`, `FluentAutoComplete`, `FluentDatePicker`, `FluentTimePicker`, `FluentCalendar` |
+| Text and numbers | `FluentTextInput`, `FluentPasswordBox`, `FluentSearchBox`, `FluentTextArea`, `FluentSpinBox`, `FluentDoubleSpinBox`, `FluentUnitSpinBox` |
 | Collections | `FluentTreeView`, `FluentDataGrid`, `FluentListView`, `FluentPagination`, `FluentPagingProxyModel` |
 | Navigation | `FluentNavigationView`, `FluentTabView`, `FluentBreadcrumb` |
 | Menus and commands | `FluentMenu`, `FluentMenuBar`, `FluentCommandBar` |
@@ -245,6 +245,40 @@ On other platforms, with the offscreen plugin, or after `setEnabled(false)`,
 the window uses its native frame and the helper hides the title bar's window
 buttons. The title, icon and slots can stay visible. An embedded preview can
 use the title bar independently of the helper.
+
+### Unit inputs and ranges
+
+`FluentUnitSpinBox` stores its value, limits and step in the category's base
+unit. Select a category and a display unit with `setUnitCategory()` and
+`setDisplayUnit()`. Enter `1.2 km`, `1200m`, or `1,200 m` to set the same
+length. Bare numbers use the displayed unit. Enter or leaving the field
+commits the edit. An invalid entry restores the previous value and shows an
+error outline. The focused field steps with Up, Down or the mouse wheel.
+Drag the unit label horizontally to adjust the value. Shift uses a tenth of
+the step and Ctrl uses ten times the step. Display precision affects only
+the rendered number.
+
+The built-in categories are `length` (m), `time` (s), `angle` (deg),
+`speed` (m/s) and `frequency` (Hz). Register custom categories with
+`FluentUnitTable::registerCategory()` on the GUI thread. Each unit defines
+a symbol, optional aliases, a factor and an offset. The conversion is
+`base = input * factor + offset`. Symbols are case-sensitive and aliases
+are case-insensitive. Give the base symbol a factor of 1 and an offset of 0.
+
+Set `unitCategory` and optionally `unit` on a numeric
+`FluentPropertyDescriptor`. For object binding, add a class information
+entry such as `Q_CLASSINFO("unit:distance", "length:km")` next to
+`Q_PROPERTY(double distance ...)`. The hint works with inherited properties.
+Keep the property value and descriptor minimum, maximum and step in the
+base unit. `propertyEdited` reports values in that unit.
+
+`FluentRangeSlider` selects an integer interval. Set the bounds with
+`setRange()`, the selected endpoints with `setValues()`, and the required
+separation with `setMinimumGap()`. Drag a handle to adjust its endpoint or
+drag the filled track to move the entire selection. Tab moves through the
+handles and arrow keys step the focused handle. Use `setTickPosition()`,
+`setTickInterval()`, `setValueLabelsVisible()` and `setLabelFormatter()`
+to configure the track annotations.
 
 ### Date and time
 

@@ -13,6 +13,7 @@ target_sources(VizKitFluentGallery PRIVATE FluentTimelinePage.cpp)
 target_sources(VizKitFluentGallery PRIVATE FluentPropertyGridPage.cpp)
 
 target_sources(VizKitFluentGallery PRIVATE FluentDockManagerPage.cpp)
+target_sources(VizKitFluentGallery PRIVATE FluentUnitInputsPage.cpp)
 
 target_sources(VizKitFluentGallery PRIVATE FluentLogConsolePage.cpp)
 

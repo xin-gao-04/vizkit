@@ -28,6 +28,8 @@ struct FluentPropertyDescriptor
     int decimals = 2;
     QVector<FluentPropertyOption> options;
     bool readOnly = false;
+    QString unitCategory;
+    QString unit;
 };
 
 class FluentPropertyGrid : public QWidget

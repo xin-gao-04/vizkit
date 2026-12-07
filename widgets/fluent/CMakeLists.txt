@@ -7,6 +7,7 @@ set(fluent_headers
     FluentPlaybackClock
     FluentTextInput FluentPasswordBox FluentSearchBox FluentTextArea
     FluentSpinBox FluentDoubleSpinBox FluentNumberBox
+    FluentUnitSpinBox FluentUnitTable FluentRangeSlider
     FluentProgressBar FluentProgressRing FluentSpinner
     FluentBadge FluentTag FluentToken FluentAvatar FluentDivider FluentLabel
     FluentItemRoles FluentEmptyState FluentSkeleton FluentListView FluentTreeView FluentDataGrid
@@ -42,6 +43,9 @@ vizkit_add_widget(fluent
     src/controls/FluentPlaybackClock.cpp
     src/controls/Editors.cpp
     src/controls/SpinBoxes.cpp
+    src/controls/FluentUnitSpinBox.cpp
+    src/controls/FluentUnitTable.cpp
+    src/controls/FluentRangeSlider.cpp
     src/controls/Progress.cpp
     src/controls/Indicators.cpp
     src/collections/CollectionPainting.cpp

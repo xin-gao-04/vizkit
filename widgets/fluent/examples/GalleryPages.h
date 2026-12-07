@@ -35,6 +35,8 @@ void logConsole(QVBoxLayout* page);
 
 void windowChrome(QVBoxLayout* page);
 
+void unitInputs(QVBoxLayout* page);
+
 void dockLayouts(QVBoxLayout* page);
 
 QVBoxLayout* samplePanel(QVBoxLayout* page, const QString& heading, const QString& caption = QString());

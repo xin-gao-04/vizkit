@@ -9,11 +9,13 @@
 #include <vizkit/fluent/FluentSpinBox.h>
 #include <vizkit/fluent/FluentStyleHelper.h>
 #include <vizkit/fluent/FluentTheme.h>
+#include <vizkit/fluent/FluentUnitSpinBox.h>
 
 #include <QApplication>
 #include <QColorDialog>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMetaClassInfo>
 #include <QMetaProperty>
 #include <QPainterPath>
 #include <QPointer>
@@ -132,6 +134,37 @@ QPair<Number, Number> numericRange(const Descriptor& descriptor)
     const auto maximum = descriptor.maximum.isValid() ? descriptor.maximum.value<Number>() :
                                                          std::numeric_limits<Number>::max();
     return {minimum, qMax(minimum, maximum)};
+}
+
+template<class Number>
+QPair<double, double> unitNumberLimits()
+{
+    const double minimum = double(std::numeric_limits<Number>::lowest());
+    const double maximum = double(std::numeric_limits<Number>::max());
+    constexpr bool wideInteger = std::numeric_limits<Number>::is_integer &&
+                                 std::numeric_limits<Number>::digits > std::numeric_limits<double>::digits;
+    // A wide integer maximum rounds up to the next power of two as a double.
+    return {minimum, wideInteger ? std::nextafter(maximum, 0.0) : maximum};
+}
+
+QPair<double, double> unitNumberLimits(int type)
+{
+    switch (type) {
+    case QMetaType::Double: return unitNumberLimits<double>();
+    case QMetaType::Float: return unitNumberLimits<float>();
+    case QMetaType::Int: return unitNumberLimits<int>();
+    case QMetaType::UInt: return unitNumberLimits<uint>();
+    case QMetaType::LongLong: return unitNumberLimits<qlonglong>();
+    case QMetaType::ULongLong: return unitNumberLimits<qulonglong>();
+    case QMetaType::Long: return unitNumberLimits<long>();
+    case QMetaType::ULong: return unitNumberLimits<ulong>();
+    case QMetaType::Short: return unitNumberLimits<short>();
+    case QMetaType::UShort: return unitNumberLimits<ushort>();
+    case QMetaType::SChar: return unitNumberLimits<signed char>();
+    case QMetaType::UChar: return unitNumberLimits<uchar>();
+    case QMetaType::Char: return unitNumberLimits<char>();
+    default: return {};
+    }
 }
 
 bool inRange(const Descriptor& descriptor, const QVariant& number)
@@ -452,6 +485,7 @@ struct FluentPropertyGrid::Impl
     template<class Box, class Number>
     void addSpin(Editor& editor, QHBoxLayout* layout, const QString& id, const Descriptor& descriptor, int part);
     void addText(Editor& editor, QHBoxLayout* layout, const QString& id, bool colorEditor);
+    void addUnitSpin(Editor& editor, QHBoxLayout* layout, const QString& id, const Descriptor& descriptor);
     void commit(QWidget* editor, const QString& id, const QVariant& value, int part = -1);
 
     FluentPropertyGrid* q;
@@ -782,6 +816,61 @@ void FluentPropertyGrid::Impl::addSpin(Editor& editor, QHBoxLayout* layout, cons
     });
 }
 
+void FluentPropertyGrid::Impl::addUnitSpin(Editor& editor, QHBoxLayout* layout, const QString& id,
+                                          const Descriptor& descriptor)
+{
+    auto* spin = new FluentUnitSpinBox(editor.widget);
+    spin->setControlSize(small);
+    spin->setAccessibleName(propertyName(descriptor));
+    spin->setUnitCategory(descriptor.unitCategory);
+    if (!descriptor.unit.isEmpty())
+        spin->setDisplayUnit(descriptor.unit);
+    spin->setDecimals(descriptor.decimals);
+    const auto range = numericRange<double>(descriptor);
+    const auto typeLimits = unitNumberLimits(descriptor.value.userType());
+    spin->setRange(qBound(typeLimits.first, range.first, typeLimits.second),
+                   qBound(typeLimits.first, range.second, typeLimits.second));
+    spin->setSingleStep(descriptor.step.toDouble());
+    spin->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    layout->addWidget(spin, 1);
+
+    const auto placeholder = q->tr("Mixed");
+    const auto edited = std::make_shared<bool>(false);
+    const auto markEdited = [edited] { *edited = true; };
+    connect(spin, &QLineEdit::textEdited, editor.widget, markEdited);
+    connect(spin, &FluentUnitSpinBox::valueChanged, editor.widget, markEdited);
+    editor.sync.append([spin, placeholder, edited, baseline = 0.0, wasMixed = false](const Values& values) mutable {
+        const auto first = values.first().toDouble();
+        const bool differs = mixed(values);
+        if (spin->isModified() && first == baseline && differs == wasMixed)
+            return;
+        baseline = first;
+        wasMixed = differs;
+        *edited = false;
+        const QSignalBlocker block(spin);
+        spin->setValue(first);
+        spin->setPlaceholderText(differs ? placeholder : QString());
+        if (differs)
+            spin->setText(QString());
+    });
+    connect(spin, &QLineEdit::editingFinished, editor.widget, [this, spin, id, edited] {
+        if (!*edited)
+            return;
+        *edited = false;
+        const auto row = rows.constFind(id);
+        if (row == rows.cend() || spin->text().isEmpty())
+            return;
+        const bool differs = mixed(row->values);
+        if (spin->validation() == FluentValidation::Error) {
+            if (differs)
+                spin->setText(QString());
+            return;
+        }
+        if (differs || spin->value() != row->values.first().toDouble())
+            commit(spin->parentWidget(), id, spin->value());
+    });
+}
+
 void FluentPropertyGrid::Impl::addText(Editor& editor, QHBoxLayout* layout, const QString& id, bool colorEditor)
 {
     auto* text = new FluentTextInput(editor.widget);
@@ -849,6 +938,9 @@ void FluentPropertyGrid::Impl::createEditor(const QString& id, const Row& row)
             if (index.isValid() && index.row() < options.size())
                 commit(container, id, options[index.row()].value);
         });
+    } else if (!descriptor.unitCategory.isEmpty() && unitNumberLimits(type).second > 0.0 &&
+               !FluentUnitTable::category(descriptor.unitCategory).name.isEmpty()) {
+        addUnitSpin(editor, layout, id, descriptor);
     } else if (type == QMetaType::Bool) {
         auto* check = new FluentCheckBox(container);
         check->setControlSize(small);
@@ -1098,6 +1190,13 @@ void FluentPropertyGrid::Impl::rebuildObjects()
             descriptor.value = property.read(object);
             if (!owner || revision != version || !object)
                 return;
+            const auto hint = QByteArray("unit:") + property.name();
+            const int unitInfo = meta->indexOfClassInfo(hint.constData());
+            if (unitInfo >= 0) {
+                const auto units = QString::fromUtf8(meta->classInfo(unitInfo).value());
+                descriptor.unitCategory = units.section(QLatin1Char(':'), 0, 0).trimmed();
+                descriptor.unit = units.section(QLatin1Char(':'), 1).trimmed();
+            }
             if (property.isEnumType() && !property.isFlagType()) {
                 descriptor.value = descriptor.value.toInt();
                 const auto enumerator = property.enumerator();
