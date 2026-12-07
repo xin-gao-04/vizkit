@@ -1,6 +1,11 @@
 add_executable(vizkit_topology_bench effects_bench.cpp)
 target_link_libraries(vizkit_topology_bench PRIVATE vizkit::topology)
+add_executable(vizkit_topology_interaction_bench interaction_bench.cpp)
+target_link_libraries(vizkit_topology_interaction_bench PRIVATE vizkit::topology)
 if(VIZKIT_BUILD_TESTS)
     add_test(NAME topology_effects_benchmark COMMAND vizkit_topology_bench)
     set_tests_properties(topology_effects_benchmark PROPERTIES LABELS benchmark ENVIRONMENT "${VIZKIT_TEST_ENV}")
+    add_test(NAME topology_interaction_benchmark COMMAND vizkit_topology_interaction_bench)
+    set_tests_properties(topology_interaction_benchmark PROPERTIES
+        LABELS benchmark ENVIRONMENT "${VIZKIT_TEST_ENV}" TIMEOUT 60)
 endif()
