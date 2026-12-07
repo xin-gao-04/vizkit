@@ -25,6 +25,39 @@ const FluentTokens& tokens() { return FluentTheme::instance().tokens(); }
 int space(S size) { return T::space(size); }
 int lineHeight(Text style) { return T::typography(style).lineHeight; }
 
+class ChartFocusControl final : public FluentControl
+{
+public:
+    using FluentControl::FluentControl;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() == QEvent::Enter || event->type() == QEvent::Leave)
+            return false; // The chart handles plot hover and its repaint region.
+        return FluentControl::eventFilter(watched, event);
+    }
+};
+
+QRectF toolTipBox(const QRectF& bounds, QPointF cursor, const QStringList& lines, const QFontMetrics& metrics)
+{
+    const int horizontal = space(S::Sn);
+    const int vertical = space(S::S);
+    const int row = lineHeight(Text::Caption1);
+    const int count = qMin(lines.size(), qMax(0, static_cast<int>((bounds.height() - 2 * vertical) / row)));
+    if (count == 0 || bounds.width() <= 2 * horizontal)
+        return {};
+    int labelWidth = 0;
+    for (int i = 0; i < count; ++i)
+        labelWidth = qMax(labelWidth, metrics.horizontalAdvance(lines.at(i)));
+    const qreal wide = qMin(bounds.width(), qreal(labelWidth + 2 * horizontal));
+    const qreal tall = count * row + 2 * vertical;
+    const int gap = space(S::M);
+    const qreal x = cursor.x() + gap + wide <= bounds.right() ? cursor.x() + gap : cursor.x() - gap - wide;
+    return {qBound(bounds.left(), x, bounds.right() - wide),
+            qBound(bounds.top(), cursor.y() + gap, bounds.bottom() - tall), wide, tall};
+}
+
 class LegendButton final : public QCheckBox
 {
 public:
@@ -80,7 +113,7 @@ private:
 } // namespace
 
 FluentChartBase::FluentChartBase(QWidget* parent)
-    : QWidget(parent), control_(new FluentControl(this)), empty_(new FluentEmptyState(this)),
+    : QWidget(parent), control_(new ChartFocusControl(this)), empty_(new FluentEmptyState(this)),
       skeleton_(new FluentSkeleton(this))
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -291,6 +324,16 @@ void FluentChartBase::paintHeading(QPainter& painter) const
     line(subtitle_, Text::Caption1, C::ChartAxisForeground);
 }
 
+QRect FluentChartBase::toolTipUpdateRect(const QRectF& bounds, QPointF cursor, const QStringList& lines)
+{
+    const QRectF box = toolTipBox(bounds, cursor, lines, QFontMetrics(T::font(Text::Caption1), this));
+    if (box.isEmpty())
+        return {};
+    const int blur = T::elevation(FluentElevation::Level16);
+    const int spread = blur / 2 + 2;
+    return box.adjusted(-spread, -spread, spread, spread + blur / 4).toAlignedRect();
+}
+
 void FluentChartBase::paintToolTip(QPainter& painter, const QRectF& bounds, QPointF cursor, const QStringList& lines)
 {
     if (lines.isEmpty() || bounds.isEmpty())
@@ -298,30 +341,22 @@ void FluentChartBase::paintToolTip(QPainter& painter, const QRectF& bounds, QPoi
     painter.save();
     painter.setFont(T::font(Text::Caption1));
     const auto metrics = painter.fontMetrics();
-    const int horizontal = space(S::Sn);
-    const int vertical = space(S::S);
-    const int row = lineHeight(Text::Caption1);
-    const int count = qMin(lines.size(), qMax(0, static_cast<int>((bounds.height() - 2 * vertical) / row)));
-    if (count == 0 || bounds.width() <= 2 * horizontal) {
+    const QRectF box = toolTipBox(bounds, cursor, lines, metrics);
+    if (box.isEmpty()) {
         painter.restore();
         return;
     }
-    int labelWidth = 0;
-    for (int i = 0; i < count; ++i)
-        labelWidth = qMax(labelWidth, metrics.horizontalAdvance(lines.at(i)));
-    const qreal wide = qMin(bounds.width(), qreal(labelWidth + 2 * horizontal));
-    const qreal tall = count * row + 2 * vertical;
-    const int gap = space(S::M);
-    const qreal x = cursor.x() + gap + wide <= bounds.right() ? cursor.x() + gap : cursor.x() - gap - wide;
-    const QRectF box(qBound(bounds.left(), x, bounds.right() - wide),
-                     qBound(bounds.top(), cursor.y() + gap, bounds.bottom() - tall), wide, tall);
+    const int horizontal = space(S::Sn);
+    const int vertical = space(S::S);
+    const int row = lineHeight(Text::Caption1);
+    const int count = qRound((box.height() - 2 * vertical) / row);
     const auto& palette = tokens();
     const int corner = T::radius(FluentRadius::XLarge);
     Draw::shadow(painter, box, corner, FluentElevation::Level16, palette);
     Draw::roundedRect(painter, box, corner, palette.color(C::ChartTooltipBackground), palette.color(C::NeutralStroke2));
     painter.setPen(palette.color(C::NeutralForeground1));
     for (int i = 0; i < count; ++i) {
-        const QRectF label(box.left() + horizontal, box.top() + vertical + i * row, wide - 2 * horizontal, row);
+        const QRectF label(box.left() + horizontal, box.top() + vertical + i * row, box.width() - 2 * horizontal, row);
         painter.drawText(label, Qt::AlignVCenter | Qt::AlignLeft,
                          Draw::elide(metrics, lines.at(i), label.width()));
     }
@@ -350,14 +385,14 @@ void FluentChartBase::mouseMoveEvent(QMouseEvent* event)
 {
     hoverPosition_ = event->localPos();
     hovered_ = true;
-    update();
+    updatePlotHover();
     QWidget::mouseMoveEvent(event);
 }
 
 void FluentChartBase::leaveEvent(QEvent* event)
 {
     hovered_ = false;
-    update();
+    updatePlotHover();
     QWidget::leaveEvent(event);
 }
 

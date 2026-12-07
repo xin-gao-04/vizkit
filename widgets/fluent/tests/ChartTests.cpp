@@ -1,5 +1,6 @@
 #include <vizkit/fluent/Fluent.h>
 #include "OffscreenPlatform.h"
+#include "../src/charts/ChartAxes.h"
 
 #include <QAccessible>
 #include <QApplication>
@@ -8,6 +9,8 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
 #include <QSignalSpy>
 #include <QStandardItemModel>
 #include <QTest>
@@ -31,6 +34,20 @@ class TestArea final : public FluentAreaChart
 {
 public:
     using FluentAreaChart::areaBands;
+};
+
+class TestScatter final : public FluentScatterChart
+{
+public:
+    using FluentScatterChart::chartRect;
+    QRegion updated;
+
+protected:
+    void paintEvent(QPaintEvent* event) override
+    {
+        updated += event->region();
+        FluentScatterChart::paintEvent(event);
+    }
 };
 
 class TestLine final : public FluentLineChart
@@ -208,6 +225,7 @@ private slots:
     void hitTesting();
     void areaBands();
     void categoricalAndScatterWidgets();
+    void scatterHoverDamageAndHit();
     void themesAndStates();
     void legendAndNavigation();
     void realtimeMetricsAndPause();
@@ -507,6 +525,64 @@ void ChartTests::categoricalAndScatterWidgets()
     QVERIFY(scatter.grab().toImage() != bubbles);
     FluentTheme::instance().setMode(FluentTheme::Mode::Light);
     QVERIFY(scatter.grab().toImage() != bubbles);
+}
+
+void ChartTests::scatterHoverDamageAndHit()
+{
+    FluentChartModel model;
+    model.setSeries({
+        {QStringLiteral("East"), {{0, 0}, {21, 34}, {78, 67}, {100, 100}}, 1, true},
+        {QStringLiteral("West"), {{21, 34}}, 3, true, {38}}
+    });
+    TestScatter scatter;
+    scatter.setLegendPosition(FluentChartBase::LegendPosition::Hidden);
+    scatter.setModel(&model);
+    scatter.setToolTipsEnabled(false);
+    scatter.resize(700, 300);
+    scatter.show();
+    QApplication::processEvents();
+
+    const auto clean = scatter.grab().toImage();
+    const auto bounds = scatter.chartRect();
+    const auto range = FluentAxis::padded({0, 100}, .10);
+    const auto ticks = FluentAxis().ticks(range, FluentAxis::targetTickCount(
+        bounds.height(), chart::captionHeight() + FluentTokens::space(FluentSpace::M)));
+    const auto plot = chart::plotBounds(bounds, chart::labelWidth(ticks));
+    const auto left = chart::mapPoint(plot, range, range, {21, 34});
+    const auto right = chart::mapPoint(plot, range, range, {78, 67});
+    const auto cursor = left + QPointF(2, 0);
+    const auto radius = qreal(FluentTokens::space(FluentSpace::Sn)) / 2;
+    const auto bubble = qreal(qMin(38, FluentTokens::space(FluentSpace::Xxxl))) / 2;
+    const QVector<FluentChartMarker> reference{{left, radius}, {right, radius}, {left, bubble}};
+    const int hit = FluentChartMath::hitScatter(reference, cursor);
+    QCOMPARE(hit, 2);
+    auto expected = clean;
+    {
+        QPainter painter(&expected);
+        painter.setClipRect(plot);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(FluentTheme::instance().tokens().chartColor(3), FluentTokens::stroke(FluentStroke::Thick)));
+        const auto outline = reference.at(hit).radius + FluentTokens::space(FluentSpace::Xxs);
+        painter.drawEllipse(reference.at(hit).center, outline, outline);
+    }
+    moveCursor(scatter, cursor);
+    QCOMPARE(scatter.grab().toImage(), expected);
+
+    scatter.setToolTipsEnabled(true);
+    QApplication::processEvents();
+    scatter.updated = {};
+    moveCursor(scatter, right);
+    QApplication::processEvents();
+    QVERIFY(scatter.updated.contains(left.toPoint()));
+    QVERIFY(scatter.updated.contains(right.toPoint()));
+    QVERIFY(!scatter.updated.contains(scatter.rect().center()));
+    scatter.updated = {};
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(&scatter, &leave);
+    QApplication::processEvents();
+    QVERIFY(scatter.updated.contains(right.toPoint()));
+    QVERIFY(!scatter.updated.contains(left.toPoint()));
+    QCOMPARE(scatter.grab().toImage(), clean);
 }
 
 void ChartTests::themesAndStates()

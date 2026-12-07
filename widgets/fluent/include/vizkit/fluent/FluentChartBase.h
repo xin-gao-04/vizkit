@@ -61,9 +61,11 @@ protected:
     bool hasPlotHover() const { return hovered_ && chartRect_.contains(hoverPosition_); }
     void syncContent();
     static void paintToolTip(QPainter& painter, const QRectF& bounds, QPointF cursor, const QStringList& lines);
+    QRect toolTipUpdateRect(const QRectF& bounds, QPointF cursor, const QStringList& lines);
 
     virtual void paintChart(QPainter& painter) = 0;
     virtual void chartDataChanged() {}
+    virtual void updatePlotHover() { update(); }
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
