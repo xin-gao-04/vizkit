@@ -33,6 +33,8 @@ QVector<GalleryPage> chartPages();
 void propertyGrids(QVBoxLayout* page);
 void logConsole(QVBoxLayout* page);
 
+void windowChrome(QVBoxLayout* page);
+
 void dockLayouts(QVBoxLayout* page);
 
 QVBoxLayout* samplePanel(QVBoxLayout* page, const QString& heading, const QString& caption = QString());

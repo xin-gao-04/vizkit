@@ -26,6 +26,7 @@ The library draws its own surfaces and icons. The Gallery uses fictional example
 | Dialogs and flyouts | `FluentDialog`, `FluentFlyout`, `FluentTeachingTip`, `FluentToolTip` |
 | Status and info | `FluentInfoBar`, `FluentToast`, `FluentToastManager`, `FluentProgressBar`, `FluentProgressRing`, `FluentSpinner`, `FluentBadge`, `FluentAvatar`, `FluentEmptyState`, `FluentSkeleton` |
 | Layout | `FluentCard`, `FluentExpander`, `FluentAccordion`, `FluentSplitter`, `FluentScrollArea`, `FluentScrollBar`, `FluentDivider`, `FluentLabel` |
+| Window chrome | `FluentTitleBar`, `FluentStatusBar`, `FluentFramelessWindow` |
 
 `FluentNumberBox` names the decimal `FluentDoubleSpinBox`.
 `FluentToken` names the dismissable `FluentTag`.
@@ -217,6 +218,30 @@ with the Qt proxy APIs.
 · [Fluent 2 Toast](https://fluent2.microsoft.design/components/web/react/core/toast/usage)
 · [Windows NavigationView](https://learn.microsoft.com/windows/apps/design/controls/navigationview)
 · [Windows CommandBar](https://learn.microsoft.com/en-us/windows/apps/design/controls/command-bar)
+
+### Window chrome
+
+`FluentTitleBar` accepts a title, app icon, center widget and trailing widgets.
+It emits minimize, maximize/restore and close requests. With a target set via
+`setTargetWindow()`, it also performs those operations on the target window.
+Use `FluentStatusBar` for permanent left and right items and temporary
+`showMessage()` text. Pass a positive timeout in milliseconds to clear a
+message automatically. Use `setProgressMode()` to show determinate or busy
+progress and `progressBar()` to set the determinate range and value.
+
+For a custom Windows frame, create a `FluentFramelessWindow(window, titleBar)`
+owned by the top-level window and keep it alive with that window. Start with
+the ordinary Qt window flags. Forward the host's Qt 5.12 `nativeEvent()`
+override to `chrome->nativeEvent(type, message, result)` and return `true` when
+it handles the message. Otherwise call the base implementation. This works
+with a `QWidget` or `QMainWindow` subclass. The helper uses native edges and
+corners for resizing and reports the maximize button to Windows 11 for Snap
+Layouts. The title bar's embedded widgets remain interactive.
+
+On other platforms, with the offscreen plugin, or after `setEnabled(false)`,
+the window uses its native frame and the helper hides the title bar's window
+buttons. The title, icon and slots can stay visible. An embedded preview can
+use the title bar independently of the helper.
 
 ### Date and time
 

@@ -20,6 +20,7 @@ set(fluent_headers
     FluentMenu FluentMenuBar FluentCommandBar FluentToolBar
     FluentNavigationView FluentTabView FluentPivot FluentBreadcrumb
     FluentDockManager
+    FluentTitleBar FluentStatusBar FluentFramelessWindow
     FluentExpander FluentAccordion FluentCard FluentSplitter FluentScrollBar FluentScrollArea
     FluentDialog FluentContentDialog FluentFlyout FluentTeachingTip FluentInfoBar FluentMessageBar FluentToast
     FluentCalendar FluentDatePicker FluentTimePicker
@@ -69,6 +70,9 @@ vizkit_add_widget(fluent
     src/commanding/CommandBar.cpp
     src/layout/NavigationView.cpp
     src/layout/TabsAndBreadcrumb.cpp
+    src/layout/FluentTitleBar.cpp
+    src/layout/FluentStatusBar.cpp
+    src/layout/FluentFramelessWindow.cpp
     src/layout/FluentDockManager.cpp
     src/layout/CardsAndExpanders.cpp
     src/layout/ScrollAndSplit.cpp
@@ -80,4 +84,8 @@ vizkit_add_widget(fluent
 set_target_properties(vizkit_fluent PROPERTIES AUTOMOC ON)
 if(MSVC)
     target_compile_options(vizkit_fluent PRIVATE /W4)
+endif()
+
+if(WIN32)
+    target_link_libraries(vizkit_fluent PRIVATE dwmapi user32)
 endif()
