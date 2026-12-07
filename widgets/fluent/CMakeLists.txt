@@ -12,6 +12,7 @@ set(fluent_headers
     FluentItemRoles FluentEmptyState FluentSkeleton FluentListView FluentTreeView FluentDataGrid
     FluentPagination FluentPagingProxyModel
     FluentPropertyGrid
+    FluentLogConsole
     FluentAxis FluentChartMath FluentChartModel FluentChartModelAdapter FluentRingBuffer FluentChartBase
     FluentLineChart FluentRealtimeChart FluentAreaChart FluentBarChart FluentScatterChart
     FluentPieChart FluentSparkline FluentSparklineDelegate
@@ -47,6 +48,7 @@ vizkit_add_widget(fluent
     src/collections/States.cpp
     src/collections/DataGrid.cpp
     src/collections/PropertyGrid.cpp
+    src/collections/FluentLogConsole.cpp
     src/collections/Pagination.cpp
     src/collections/PickerPopup.cpp
     src/collections/Pickers.cpp

@@ -31,6 +31,7 @@ const QVector<GalleryPage>& pages();
 QVector<GalleryPage> desktopPages();
 QVector<GalleryPage> chartPages();
 void propertyGrids(QVBoxLayout* page);
+void logConsole(QVBoxLayout* page);
 
 void dockLayouts(QVBoxLayout* page);
 

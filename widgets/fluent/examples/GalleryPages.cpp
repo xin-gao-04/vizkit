@@ -678,6 +678,7 @@ const QVector<GalleryPage>& pages()
         {"tree-view", "Collections", "TreeView", "浏览多级文件夹，按需加载分支。", Id::Folder, treeViews},
         {"data-grid", "Collections", "DataGrid", "在数据模型驱动的表格中排序、调整列宽和选择行。", Id::Grid, dataGrids, "DataTable"},
         {"property-grid", "Collections", "属性面板", "按类别浏览和编辑属性，也可以同时修改两个对象的共有属性。", Id::Settings, propertyGrids, "FluentPropertyGrid"},
+        {"log-console", "Collections", "日志控制台", "查看实时日志，按级别筛选并在匹配结果之间跳转。", Id::File, logConsole, "FluentLogConsole regex"},
         {"list-view", "Collections", "ListView", "在列表中选择带头像和补充文字的数据项。", Id::User, listViews},
         {"hyperlink", "Navigation", "Hyperlink", "跳转到指定位置。", Id::Link, links},
         {"pagination", "Navigation", "Pagination", "翻页浏览数据模型中的内容。", Id::ArrowRight, pagination, "PagingProxyModel"},

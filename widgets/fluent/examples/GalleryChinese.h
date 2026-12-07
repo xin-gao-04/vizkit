@@ -61,6 +61,31 @@ public:
             return lookup(timeline, source);
         }
 
+        if (qstrcmp(context, "vizkit::fluent::FluentLogConsole") == 0) {
+            static constexpr Message logConsole[] = {
+                {"Log console", "日志控制台"},
+                {"Log entries", "日志列表"},
+                {"Timestamp", "时间"},
+                {"Level", "级别"},
+                {"Source", "来源"},
+                {"Message", "消息"},
+                {"Jump to latest", "跳到最新"},
+                {"Clear logs", "清空日志"},
+                {"Search log messages", "搜索日志消息"},
+                {"Regex", "正则表达式"},
+                {"Use regular expression", "使用正则表达式"},
+                {"Matches only", "仅显示匹配项"},
+                {"Previous match", "上一处匹配"},
+                {"Next match", "下一处匹配"},
+                {"Search match position", "当前匹配位置"},
+                {"Following latest", "跟随最新日志"},
+                {"Auto-scroll paused", "已暂停自动滚动"},
+                {"Copy selection", "复制选中日志"},
+                {"Invalid regular expression", "正则表达式无效"},
+            };
+            return lookup(logConsole, source);
+        }
+
         static constexpr Message controls[] = {
             {"Dismiss message", "关闭消息"},
             {"Cancel", "取消"},

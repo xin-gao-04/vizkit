@@ -14,6 +14,8 @@ target_sources(VizKitFluentGallery PRIVATE FluentPropertyGridPage.cpp)
 
 target_sources(VizKitFluentGallery PRIVATE FluentDockManagerPage.cpp)
 
+target_sources(VizKitFluentGallery PRIVATE FluentLogConsolePage.cpp)
+
 if(WIN32)
     set(VIZKIT_FLUENT_DEPLOY_DIR "${CMAKE_BINARY_DIR}/fluent-gallery" CACHE PATH
         "Destination for the deployed Fluent Gallery")
