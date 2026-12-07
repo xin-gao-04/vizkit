@@ -104,6 +104,7 @@ private slots:
     void reuseRemovedDockId();
     void dropTargetsAndDragging();
     void dropAtCurrentEdgeBreaksGroup();
+    void redockDuringFloatNotification();
     void escapeCancelsDrag();
     void themedGrab();
 };
@@ -490,6 +491,30 @@ void FluentDockManagerTests::dropAtCurrentEdgeBreaksGroup()
     QCOMPARE(host.dockWidgetArea(dragged), Qt::LeftDockWidgetArea);
     QVERIFY(host.tabifiedDockWidgets(dragged).isEmpty());
     QCOMPARE(host.tabifiedDockWidgets(anchor), QList<QDockWidget*>{peer});
+}
+
+void FluentDockManagerTests::redockDuringFloatNotification()
+{
+    FluentDockManager host;
+    const auto id = QStringLiteral("Explorer");
+    auto* dock = add(host, id, Area::Left);
+    showHost(host);
+    QRect redockedGeometry;
+    connect(&host, &FluentDockManager::layoutChanged, this, [&] {
+        if (dock->isFloating()) {
+            QVERIFY(host.movePanel(id, Area::Right));
+            redockedGeometry = dock->geometry();
+        }
+    });
+    auto* title = dock->titleBarWidget();
+    const auto outside = host.mapToGlobal(QPoint(-50, host.height() / 2));
+    drag(title, title->mapToGlobal(title->rect().center()), QEvent::MouseButtonPress);
+    drag(title, outside, QEvent::MouseMove);
+    drag(title, outside, QEvent::MouseButtonRelease);
+    QVERIFY(redockedGeometry.isValid());
+    QVERIFY(!dock->isFloating());
+    QCOMPARE(host.dockWidgetArea(dock), Qt::RightDockWidgetArea);
+    QCOMPARE(dock->geometry(), redockedGeometry);
 }
 
 void FluentDockManagerTests::escapeCancelsDrag()

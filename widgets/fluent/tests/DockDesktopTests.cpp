@@ -1,15 +1,21 @@
 #include <vizkit/fluent/FluentDockManager.h>
 #include <vizkit/fluent/FluentTabView.h>
+#include <vizkit/fluent/FluentTheme.h>
 
 #include <QApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QImage>
 #include <QLabel>
 #include <QScreen>
 #include <QTabBar>
 #include <QTest>
 #include <QWindow>
 #include <memory>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 using namespace vizkit::fluent;
 using Area = FluentDockManager::Area;
@@ -75,6 +81,84 @@ private:
     QPoint position_;
 };
 
+#ifdef Q_OS_WIN
+class NativeDrag
+{
+public:
+    ~NativeDrag() { release(); }
+
+    bool press(QDockWidget* panel)
+    {
+        panel->raise();
+        panel->activateWindow();
+        QApplication::processEvents();
+        position_ = nativePoint(panel, titlePoint(panel));
+        INPUT inputs[] = {moveInput(position_), mouseInput(MOUSEEVENTF_LEFTDOWN)};
+        pressed_ = SendInput(2, inputs, sizeof(INPUT)) == 2;
+        QTest::qWait(20);
+        return pressed_;
+    }
+
+    void moveTo(QWidget* destination, const QPoint& global)
+    {
+        const auto end = nativePoint(destination, global);
+        const auto start = position_;
+        for (int step = 1; step <= 6; ++step) {
+            position_ = start + (end - start) * step / 6;
+            auto input = moveInput(position_);
+            SendInput(1, &input, sizeof(INPUT));
+            QTest::qWait(20);
+        }
+    }
+
+    bool release()
+    {
+        if (pressed_) {
+            INPUT inputs[] = {moveInput(position_), mouseInput(MOUSEEVENTF_LEFTUP)};
+            if (SendInput(2, inputs, sizeof(INPUT)) != 2)
+                return false;
+        }
+        pressed_ = false;
+        return true;
+    }
+
+private:
+    static QPoint nativePoint(QWidget* widget, const QPoint& global)
+    {
+        // SendInput uses physical pixels across the entire virtual desktop.
+        auto* window = widget->window();
+        const auto client = window->mapFromGlobal(global) * window->devicePixelRatioF();
+        POINT point{client.x(), client.y()};
+        ClientToScreen(reinterpret_cast<HWND>(window->winId()), &point);
+        return QPoint(point.x, point.y);
+    }
+
+    static INPUT mouseInput(DWORD flags)
+    {
+        INPUT input{};
+        input.type = INPUT_MOUSE;
+        input.mi.dwFlags = flags;
+        return input;
+    }
+
+    static INPUT moveInput(const QPoint& position)
+    {
+        auto input = mouseInput(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+        const auto normalize = [](int value, int origin, int size) {
+            return LONG((qint64(value - origin) * 65536 + 32768) / size);
+        };
+        input.mi.dx = normalize(position.x(), GetSystemMetrics(SM_XVIRTUALSCREEN),
+                                GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        input.mi.dy = normalize(position.y(), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                                GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        return input;
+    }
+
+    QPoint position_;
+    bool pressed_ = false;
+};
+#endif
+
 bool click(QWidget* widget)
 {
     if (!widget || !widget->isVisible())
@@ -85,7 +169,14 @@ bool click(QWidget* widget)
     return true;
 }
 
-bool capture(FluentDockManager& host, const QString& scenario)
+QPixmap grabHostRegion(FluentDockManager& host)
+{
+    auto* screen = host.windowHandle()->screen();
+    const auto origin = host.mapToGlobal(QPoint()) - screen->geometry().topLeft();
+    return screen->grabWindow(0, origin.x(), origin.y(), host.width(), host.height());
+}
+
+bool capture(FluentDockManager& host, const QString& scenario, const QPixmap& image = QPixmap())
 {
     const auto directory = qEnvironmentVariable("VIZKIT_DOCK_DESKTOP_CAPTURE_DIR");
     if (directory.isEmpty())
@@ -93,7 +184,7 @@ bool capture(FluentDockManager& host, const QString& scenario)
     const auto scale = QString::number(qRound(host.devicePixelRatioF() * 100));
     const auto dpi = QApplication::testAttribute(Qt::AA_EnableHighDpiScaling) ? QStringLiteral("-hidpi") : QString();
     const auto name = QStringLiteral("dock-desktop-%1%2-%3.png").arg(scale, dpi, scenario);
-    return host.windowHandle()->screen()->grabWindow(host.winId()).save(QDir(directory).filePath(name));
+    return (image.isNull() ? grabHostRegion(host) : image).save(QDir(directory).filePath(name));
 }
 
 } // namespace
@@ -110,14 +201,17 @@ private slots:
     void dropTargets();
     void tabifyPanels();
     void floatAndRedock();
+    void crossScreenRedock();
     void closeAndReopen();
     void restoreLayout();
     void cancelDrag();
+    void cancelFloatingDrag();
 
 private:
-    bool overlayVisible() const;
+    QRect expectedOverlayGeometry() const;
     std::unique_ptr<FluentDockManager> host_;
     QScreen* screen_ = nullptr;
+    QWidget* overlay_ = nullptr;
 };
 
 void DockDesktopTests::initTestCase()
@@ -134,6 +228,8 @@ void DockDesktopTests::initTestCase()
 void DockDesktopTests::init()
 {
     host_.reset(new FluentDockManager);
+    // Keep native input and screen captures clear of ordinary foreground windows.
+    host_->setWindowFlag(Qt::WindowStaysOnTopHint);
     host_->setWindowTitle(QStringLiteral("Dock desktop tests"));
     const auto add = [this](const QString& title, Area area) {
         return host_->addPanel(title, title, new QLabel(title), area);
@@ -152,18 +248,19 @@ void DockDesktopTests::init()
     host_->raise();
     host_->activateWindow();
     QVERIFY(QTest::qWaitForWindowExposed(host_.get(), 2500));
+    overlay_ = host_->findChild<QWidget*>(QStringLiteral("vizkit.fluent.dock.overlay"), Qt::FindDirectChildrenOnly);
+    QVERIFY(overlay_);
 }
 
 void DockDesktopTests::cleanup()
 {
     host_.reset();
+    overlay_ = nullptr;
 }
 
-bool DockDesktopTests::overlayVisible() const
+QRect DockDesktopTests::expectedOverlayGeometry() const
 {
-    const auto* overlay = host_->findChild<QWidget*>(QStringLiteral("vizkit.fluent.dock.overlay"),
-                                                    Qt::FindDirectChildrenOnly);
-    return overlay && overlay->isVisible() && overlay->geometry() == host_->rect();
+    return QRect(host_->mapToGlobal(QPoint()), host_->size());
 }
 
 void DockDesktopTests::dropTargets_data()
@@ -194,10 +291,11 @@ void DockDesktopTests::dropTargets()
                                                  host_->height() * eighths.y() / 8));
     Drag drag(panel);
     drag.move(start + QPoint(1, 0));
-    QVERIFY(!overlayVisible());
+    QVERIFY(overlay_->isHidden());
     drag.moveTo(target);
-    const bool preview = overlayVisible();
-    if (area == Area::Center && preview)
+    QVERIFY(overlay_->isVisible());
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
+    if (area == Area::Center)
         QVERIFY(capture(*host_, QStringLiteral("center")));
     drag.release();
     QCOMPARE(host_->panelArea(explorer), area);
@@ -205,8 +303,7 @@ void DockDesktopTests::dropTargets()
     QVERIFY(!panel->isFloating());
     if (area == Area::Center)
         QCOMPARE(host_->centerPanelIds(), (QStringList{notes, styles, explorer}));
-    QVERIFY(preview);
-    QVERIFY(!overlayVisible());
+    QVERIFY(overlay_->isHidden());
 }
 
 void DockDesktopTests::tabifyPanels()
@@ -215,50 +312,99 @@ void DockDesktopTests::tabifyPanels()
     auto* second = host_->panel(properties);
     Drag drag(second);
     drag.moveTo(titlePoint(first));
-    QVERIFY(overlayVisible());
+    QVERIFY(overlay_->isVisible());
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
     QVERIFY(capture(*host_, QStringLiteral("tabify")));
     drag.release();
     QCOMPARE(host_->tabifiedDockWidgets(first), QList<QDockWidget*>{second});
     QCOMPARE(host_->panelArea(properties), Area::Left);
-    QVERIFY(!overlayVisible());
+    QVERIFY(overlay_->isHidden());
 }
 
 void DockDesktopTests::floatAndRedock()
 {
+#ifdef Q_OS_WIN
     auto* panel = host_->panel(explorer);
     QVERIFY(click(titleButton(panel, QStringLiteral("Float Explorer"))));
     QVERIFY(panel->isFloating());
     QVERIFY(QTest::qWaitForWindowExposed(panel, 2500));
 
-    const auto redock = [this, panel](const QPoint& local, Area area, const QString& screenshot) {
-        Drag drag(panel);
-        drag.moveTo(host_->mapToGlobal(local));
-        const bool preview = overlayVisible();
-        if (preview && !screenshot.isEmpty())
-            QVERIFY(capture(*host_, screenshot));
-        drag.release();
-        QVERIFY(!panel->isFloating());
-        QCOMPARE(host_->panelArea(explorer), area);
-        QVERIFY(preview);
-        QVERIFY(!overlayVisible());
+    const QPoint target(host_->rect().center().x(), host_->height() / 8);
+    const auto globalTarget = host_->mapToGlobal(target);
+    panel->setGeometry(QRect(globalTarget - QPoint(95, 30), QSize(200, 115)));
+    const auto sample = target + QPoint(0, 12);
+    QVERIFY(panel->frameGeometry().contains(host_->mapToGlobal(sample)));
+    const auto colorAtSample = [sample](const QPixmap& region) {
+        return region.toImage().pixelColor(sample * region.devicePixelRatio());
     };
-    redock(QPoint(host_->width() / 2, host_->height() / 8), Area::Top, QStringLiteral("floating"));
-    if (QTest::currentTestFailed())
-        return;
+    const auto accent = FluentTheme::instance().tokens().color(FluentColor::BrandBackground);
+    QVERIFY(colorAtSample(grabHostRegion(*host_)) != accent);
+
+    NativeDrag drag;
+    QVERIFY(drag.press(panel));
+    drag.moveTo(host_.get(), globalTarget);
+    QTRY_VERIFY_WITH_TIMEOUT(overlay_->isVisible(), 1500);
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
+    QVERIFY(panel->frameGeometry().contains(host_->mapToGlobal(sample)));
+    QTRY_COMPARE(colorAtSample(grabHostRegion(*host_)), accent);
+    QVERIFY(capture(*host_, QStringLiteral("floating-overlap")));
+
+    // Leave the floating window's bounds before releasing over the host.
+    const auto rightTarget = host_->mapToGlobal(QPoint(host_->width() * 7 / 8, host_->height() / 2));
+    QVERIFY(!panel->frameGeometry().contains(rightTarget));
+    drag.moveTo(host_.get(), rightTarget);
+    QVERIFY(drag.release());
+    QTRY_VERIFY(!panel->isFloating());
+    QCOMPARE(host_->panelArea(explorer), Area::Right);
+    QVERIFY(overlay_->isHidden());
 
     const QPoint outside(host_->mapToGlobal(QPoint()).x() - 25,
                          host_->mapToGlobal(host_->rect().center()).y());
     QVERIFY(screen_->availableGeometry().contains(outside));
-    Drag drag(panel);
-    drag.moveTo(outside);
-    QVERIFY(!overlayVisible());
-    drag.release();
-    QVERIFY(panel->isFloating());
+    QVERIFY(drag.press(panel));
+    drag.moveTo(host_.get(), outside);
+    QVERIFY(overlay_->isHidden());
+    QVERIFY(drag.release());
+    QTRY_VERIFY(panel->isFloating());
     QVERIFY(QTest::qWaitForWindowExposed(panel, 2500));
     const auto offset = titlePoint(panel) - outside;
     QVERIFY2(offset.manhattanLength() <= 3, qPrintable(QStringLiteral("Title offset: (%1, %2)")
                                                        .arg(offset.x()).arg(offset.y())));
-    redock(host_->rect().center(), Area::Center, QString());
+    QVERIFY(drag.press(panel));
+    drag.moveTo(host_.get(), host_->mapToGlobal(host_->rect().center()));
+    QTRY_VERIFY(overlay_->isVisible());
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
+    QVERIFY(drag.release());
+    QTRY_VERIFY(!panel->isFloating());
+    QCOMPARE(host_->panelArea(explorer), Area::Center);
+    QVERIFY(overlay_->isHidden());
+#endif
+}
+
+void DockDesktopTests::crossScreenRedock()
+{
+#ifdef Q_OS_WIN
+    const auto screens = screen_->virtualSiblings();
+    if (screens.size() < 2)
+        QSKIP("Cross-screen drag requires two screens on the same Windows desktop");
+    auto* second = screens.at(screens.first() == screen_ ? 1 : 0);
+    auto* panel = host_->panel(explorer);
+    QVERIFY(host_->floatPanel(explorer, true));
+    panel->setGeometry(QRect(second->availableGeometry().center() - QPoint(100, 60), QSize(200, 120)));
+    QVERIFY(QTest::qWaitForWindowExposed(panel, 2500));
+    QTRY_COMPARE(panel->windowHandle()->screen(), second);
+
+    NativeDrag drag;
+    QVERIFY(drag.press(panel));
+    drag.moveTo(host_.get(), host_->mapToGlobal(QPoint(host_->width() / 2, host_->height() / 8)));
+    QTRY_VERIFY(overlay_->isVisible());
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
+    QCOMPARE(overlay_->windowHandle()->screen(), screen_);
+    QVERIFY(drag.release());
+    QTRY_VERIFY(!panel->isFloating());
+    QCOMPARE(host_->panelArea(explorer), Area::Top);
+    QVERIFY(overlay_->isHidden());
+#endif
 }
 
 void DockDesktopTests::closeAndReopen()
@@ -312,13 +458,40 @@ void DockDesktopTests::cancelDrag()
 {
     Drag drag(host_->panel(explorer));
     drag.moveTo(host_->mapToGlobal(host_->rect().center()));
-    QVERIFY(overlayVisible());
+    QVERIFY(overlay_->isVisible());
+    QCOMPARE(overlay_->geometry(), expectedOverlayGeometry());
     QTest::keyClick(host_->windowHandle(), Qt::Key_Escape);
-    QTRY_VERIFY_WITH_TIMEOUT(!overlayVisible(), 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(overlay_->isHidden(), 1500);
     drag.release();
     QCOMPARE(host_->panelArea(explorer), Area::Left);
     QVERIFY(!host_->panel(explorer)->isFloating());
-    QVERIFY(!overlayVisible());
+    QVERIFY(overlay_->isHidden());
+}
+
+void DockDesktopTests::cancelFloatingDrag()
+{
+#ifdef Q_OS_WIN
+    auto* panel = host_->panel(explorer);
+    QVERIFY(host_->floatPanel(explorer, true));
+    const auto origin = host_->mapToGlobal(QPoint());
+    panel->setGeometry(QRect(origin + QPoint(-45, 45), QSize(200, 120)));
+    QVERIFY(QTest::qWaitForWindowExposed(panel, 2500));
+    const auto original = panel->geometry();
+    const auto outside = titlePoint(panel) + QPoint(0, 80);
+    QVERIFY(screen_->availableGeometry().contains(outside));
+    QVERIFY(!expectedOverlayGeometry().contains(outside));
+    NativeDrag drag;
+    QVERIFY(drag.press(panel));
+    drag.moveTo(host_.get(), outside);
+    QTRY_VERIFY(panel->geometry() != original);
+    QVERIFY(overlay_->isHidden());
+    QTest::keyClick(panel->windowHandle(), Qt::Key_Escape);
+    QVERIFY(drag.release());
+    QApplication::processEvents();
+    QCOMPARE(panel->geometry(), original);
+    QVERIFY(panel->isFloating());
+    QVERIFY(overlay_->isHidden());
+#endif
 }
 
 int main(int argc, char** argv)

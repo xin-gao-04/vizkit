@@ -82,11 +82,15 @@ set_tests_properties(fluent_dock PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}" TIM
 add_executable(vizkit_fluent_dock_desktop_tests DockDesktopTests.cpp)
 set_target_properties(vizkit_fluent_dock_desktop_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(vizkit_fluent_dock_desktop_tests PRIVATE vizkit::fluent Qt5::Test)
+if(WIN32)
+    target_link_libraries(vizkit_fluent_dock_desktop_tests PRIVATE user32)
+endif()
 if(MSVC)
     target_compile_options(vizkit_fluent_dock_desktop_tests PRIVATE /utf-8 /W4)
 endif()
 add_test(NAME fluent_dock_desktop COMMAND vizkit_fluent_dock_desktop_tests -o -,txt)
-set_tests_properties(fluent_dock_desktop PROPERTIES ENVIRONMENT "${VIZKIT_TEST_ENV}"
+string(REGEX REPLACE "(^|;)QT_QPA_PLATFORM=offscreen$" "" dock_desktop_env "${VIZKIT_TEST_ENV}")
+set_tests_properties(fluent_dock_desktop PROPERTIES ENVIRONMENT "${dock_desktop_env}"
     LABELS desktop TIMEOUT 45 SKIP_RETURN_CODE 77)
 
 add_executable(vizkit_fluent_desktop_tests DesktopTests.cpp)
